@@ -1,0 +1,1228 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RefNeat – Rapikan Daftar Pustaka dari PDF</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233b5bdb'/%3E%3Cpath d='M8 9h16M8 15h16M8 22h9' stroke='%23fff' stroke-width='3' stroke-linecap='round' fill='none'/%3E%3Ccircle cx='23' cy='22' r='5' fill='%231f9d55'/%3E%3Cpath d='M20.6 22l1.6 1.6 3-3.2' stroke='%23fff' stroke-width='1.8' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #f4f6fb;
+    --card: #ffffff;
+    --text: #1c2333;
+    --muted: #667085;
+    --border: #dfe3ee;
+    --accent: #3b5bdb;
+    --accent-hover: #2f49b5;
+    --accent-soft: #e8edff;
+    --ok: #1f9d55;
+    --warn-bg: #fff4dc;
+    --warn-text: #8a5a00;
+    --warn-border: #f0cf8a;
+    --out-bg: #fbfcff;
+    --shadow: 0 1px 2px rgba(16,24,40,.05), 0 4px 16px rgba(16,24,40,.06);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1320;
+      --card: #171c2e;
+      --text: #e6e9f5;
+      --muted: #9aa3bd;
+      --border: #2a3150;
+      --accent: #7c93ff;
+      --accent-hover: #9aaeff;
+      --accent-soft: #232a4a;
+      --ok: #4cd08a;
+      --warn-bg: #3a2f14;
+      --warn-text: #ffd27a;
+      --warn-border: #6b5520;
+      --out-bg: #131828;
+      --shadow: none;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.5;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 24px 16px 48px; }
+  header h1 { margin: 0 0 4px; font-size: 1.5rem; letter-spacing: -.01em; }
+  header p { margin: 0; color: var(--muted); font-size: .95rem; }
+
+  .brand { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; }
+  .logo { width: 48px; height: 48px; flex: none; border-radius: 12px; box-shadow: 0 2px 8px rgba(59,91,219,.25); }
+  .brand-text h1 { margin: 0; font-size: 1.7rem; line-height: 1.1; letter-spacing: -.02em; }
+  .brand-text h1 span { color: var(--accent); }
+  .brand-text .tagline { margin-top: 3px; font-size: .9rem; font-weight: 500; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    box-shadow: var(--shadow);
+  }
+  .options { margin-top: 20px; padding: 14px 18px; }
+  .opt-row { display: flex; flex-wrap: wrap; gap: 10px 26px; align-items: center; }
+  .switch {
+    display: inline-flex; align-items: center; gap: 10px;
+    cursor: pointer; user-select: none; font-size: .92rem;
+  }
+  .switch input { position: absolute; opacity: 0; pointer-events: none; }
+  .track {
+    width: 38px; height: 22px; border-radius: 999px;
+    background: var(--border); position: relative; flex: none;
+    transition: background .15s;
+  }
+  .track::after {
+    content: ""; position: absolute; top: 3px; left: 3px;
+    width: 16px; height: 16px; border-radius: 50%; background: #fff;
+    box-shadow: 0 1px 3px rgba(0,0,0,.3);
+    transition: transform .15s;
+  }
+  .switch input:checked + .track { background: var(--accent); }
+  .switch input:checked + .track::after { transform: translateX(16px); }
+  .switch input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .opt-row label.sel { display: inline-flex; align-items: center; gap: 8px; font-size: .92rem; font-weight: 600; }
+  select { font: inherit; font-size: .88rem; padding: 6px 10px; border-radius: 9px; border: 1px solid var(--border); background: var(--card); color: var(--text); }
+  select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  details.extra { margin-top: 12px; font-size: .9rem; }
+  details.extra summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+  details.extra p { margin: 6px 0; color: var(--muted); font-size: .82rem; }
+  #extra { min-height: 72px; flex: none; resize: vertical; }
+
+  .grid {
+    margin-top: 16px;
+    display: grid; grid-template-columns: 1fr 1fr; gap: 16px;
+  }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+
+  .panel { display: flex; flex-direction: column; padding: 16px; min-width: 0; }
+  .panel-head {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 8px; margin-bottom: 10px; flex-wrap: wrap;
+  }
+  .panel-head h2 { margin: 0; font-size: 1rem; }
+  .btns { display: flex; gap: 8px; flex-wrap: wrap; }
+
+  button {
+    font: inherit; font-size: .88rem; font-weight: 600;
+    padding: 7px 14px; border-radius: 9px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--card); color: var(--text);
+    transition: background .12s, border-color .12s, transform .05s;
+  }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:active:not(:disabled) { transform: translateY(1px); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+  button.primary.done { background: var(--ok); border-color: var(--ok); }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  textarea, .output {
+    width: 100%; min-height: 460px; flex: 1;
+    border: 1px solid var(--border); border-radius: 10px;
+    padding: 12px 14px; font-size: .92rem; line-height: 1.6;
+    background: var(--out-bg); color: var(--text);
+  }
+  textarea { resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .output { overflow: auto; padding: 8px; font-family: inherit; }
+  .output.empty { color: var(--muted); font-style: italic; padding: 12px 14px; }
+
+  .row {
+    display: flex; gap: 10px; align-items: flex-start;
+    padding: 6px 8px; margin-bottom: 2px;
+    border: 1px solid transparent; border-radius: 8px;
+  }
+  .output.spaced .row { margin-bottom: 14px; }
+  .row:hover { background: var(--accent-soft); }
+  .row.flag { background: var(--warn-bg); border-color: var(--warn-border); }
+  .row.splitting { outline: 2px solid var(--accent); background: var(--accent-soft); }
+  .mk { flex: none; min-width: 3em; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+  .mk.q { color: var(--warn-text); }
+  .body { flex: 1; min-width: 0; }
+  .txt { overflow-wrap: anywhere; }
+  .why { margin-top: 2px; font-size: .78rem; color: var(--warn-text); font-weight: 600; }
+  .acts { flex: none; display: flex; gap: 4px; opacity: 0; transition: opacity .12s; }
+  .row:hover .acts, .row:focus-within .acts, .row.splitting .acts { opacity: 1; }
+  @media (hover: none) { .acts { opacity: 1; } }
+  .acts button { padding: 1px 8px; font-size: .78rem; font-weight: 600; }
+  .w { cursor: pointer; border-radius: 3px; }
+  .w:hover { background: var(--accent); color: #fff; }
+  .w.first { cursor: default; }
+  .w.first:hover { background: transparent; color: inherit; }
+
+  .status {
+    margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    font-size: .85rem; color: var(--muted); min-height: 28px;
+  }
+  .chip {
+    padding: 3px 10px; border-radius: 999px;
+    background: var(--accent-soft); color: var(--accent); font-weight: 600;
+  }
+  .chip.warn { background: var(--warn-bg); color: var(--warn-text); border: 1px solid var(--warn-border); }
+  .status button { padding: 3px 10px; font-size: .8rem; }
+  footer { margin-top: 18px; color: var(--muted); font-size: .82rem; }
+  footer p { margin: 4px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 32 32" role="img" aria-label="Logo RefNeat" xmlns="http://www.w3.org/2000/svg">
+        <rect width="32" height="32" rx="8" fill="var(--accent)"/>
+        <path d="M8 9h16M8 15h16M8 22h9" stroke="#fff" stroke-width="3" stroke-linecap="round" fill="none"/>
+        <circle cx="23" cy="22" r="5" fill="var(--ok)"/>
+        <path d="M20.6 22l1.6 1.6 3-3.2" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <div class="brand-text">
+        <h1>Ref<span>Neat</span></h1>
+        <p class="tagline">Clean up bibliographies pasted from PDF · Rapikan daftar pustaka dari PDF</p>
+      </div>
+    </div>
+    <p>Tempel referensi hasil copy dari PDF. Mendukung nomor inline, nomor terpisah, campuran keduanya, serta daftar Author–Year (YYYY) tanpa nomor yang menyatu jadi satu paragraf. Hasilnya dipasangkan otomatis menjadi satu baris per entri.</p>
+  </header>
+
+  <section class="card options" aria-label="Opsi">
+    <div class="opt-row">
+      <label class="sel">Mode:
+        <select id="optMode">
+          <option value="auto">Auto: Bracketed [1] &amp; Author–Year (YYYY)</option>
+          <option value="numbered">Hanya bernomor ([1], (1), 1.)</option>
+          <option value="ay">Paksa Author–Year (YYYY)</option>
+        </select>
+      </label>
+      <label class="switch"><input type="checkbox" id="optSort"><span class="track"></span>Urutkan numerik berdasarkan [nomor]</label>
+      <label class="switch"><input type="checkbox" id="optBlank"><span class="track"></span>Baris kosong antar entri</label>
+      <label class="switch"><input type="checkbox" id="optNoise" checked><span class="track"></span>Auto-strip header/footer PDF (ISSN, Vol., Page, e-Proceeding…)</label>
+      <label class="switch"><input type="checkbox" id="optPunct" checked><span class="track"></span>Perbaiki koma ganda (,,) &amp; spasi tanda baca</label>
+      <label class="switch"><input type="checkbox" id="optHyphen" checked><span class="track"></span>Gabungkan kata terpotong tanda hubung</label>
+      <label class="switch"><input type="checkbox" id="optRenumber"><span class="track"></span>Nomori ulang berurutan</label>
+    </div>
+    <details class="extra">
+      <summary>Filter teks sisipan (opsional)</summary>
+      <p>Satu pola per baris, berupa teks biasa atau <code>/regex/i</code>. Setiap baris input yang cocok akan dibuang sebelum diproses. Cocok untuk judul halaman, tabel nyasar, dan sejenisnya.</p>
+      <textarea id="extra" spellcheck="false" placeholder="mis.&#10;Tabel 2.1&#10;/^Halaman\s+\d+$/i"></textarea>
+    </details>
+  </section>
+
+  <main class="grid">
+    <section class="card panel">
+      <div class="panel-head">
+        <h2>Teks Mentah (Input)</h2>
+        <div class="btns">
+          <button id="btnSampleA" type="button" title="Nomor inline di awal tiap entri">Contoh A</button>
+          <button id="btnSampleB" type="button" title="Nomor terpisah dari teks referensi">Contoh B</button>
+          <button id="btnSampleC" type="button" title="Tabel 2 kolom: nomor terpisah + sebagian inline + sisanya tanpa nomor, URL terpotong, footer PDF">Contoh C</button>
+          <button id="btnSampleD" type="button" title="Daftar Author–Year (APA/Harvard) tanpa nomor, menyatu dalam satu paragraf">Contoh D</button>
+          <button id="btnSampleE" type="button" title="Daftar tanpa nomor, format berantakan (Nama, tahun / tanggal / tahun di akhir), 1 entri per beberapa baris">Contoh E</button>
+          <button id="btnClear" type="button">Clear / Reset</button>
+        </div>
+      </div>
+      <textarea id="input" spellcheck="false" placeholder="Tempel teks daftar pustaka dari PDF di sini…"></textarea>
+    </section>
+
+    <section class="card panel">
+      <div class="panel-head">
+        <h2>Hasil Rapi (Output)</h2>
+        <div class="btns">
+          <button id="btnCopy" class="primary" type="button" disabled>Copy Output</button>
+        </div>
+      </div>
+      <div id="output" class="output empty" aria-live="polite">Hasil akan muncul di sini.</div>
+    </section>
+  </main>
+
+  <div class="status" id="status"></div>
+
+  <footer>
+    <p><b>Editor di output:</b> arahkan kursor ke sebuah entri lalu pilih <b>✂</b> (klik kata tempat entri baru dimulai, Esc untuk batal), <b>↑</b> (gabung ke entri sebelumnya), atau <b>✕</b> (hapus entri/teks sisipan). Nomor dipasangkan ulang otomatis setelah setiap edit. Mengubah teks input atau opsi pembersihan akan mengulang parsing dan menghapus edit manual.</p>
+    <p>Mode nomor terpisah: nomor ke-n dipasangkan dengan entri ke-n. Awal entri tanpa nomor dikenali dari pola penulis (mis. &ldquo;B. S. Kumar&rdquo;, &ldquo;Kusumadewi, Sri&rdquo;, &ldquo;Adiwijaya. 2014&rdquo;) yang muncul setelah baris berakhir tahun, halaman, penerbit, atau [Accessed…]. Jumlah nomor dipakai sebagai petunjuk, dan bila tidak cocok dengan jumlah entri akan muncul peringatan kuning.</p>
+    <p><b>Author–Year:</b> tanpa penanda nomor, entri dipecah sebelum pola <i>Penulis, I., &amp; Penulis, I. (YYYY)</i> (APA) atau <i>Penulis, I. &amp; Penulis, I., YYYY.</i> (Harvard, tahun tanpa kurung), atau judul/lembaga yang diikuti <i>(YYYY)</i> dan <i>Retrieved from</i>. Entri tanpa tahun dikenali dari penutup <i>(diakses pada tanggal …)</i> / <i>[Accessed …]</i>, dari awalan <i>Nama | Judul</i> atau <i>PT.</i>, dan dari baris kosong antar entri bila sebagian besar paragraf sudah terdeteksi. URL tidak pernah dipecah (URL yang terpotong spasi disatukan), dan <i>(2018) .</i> dirapikan menjadi <i>(2018).</i> Nama penulis yang terulang persis (<i>Brogan, C. Brogan, C.</i>) disatukan bila opsi koma/spasi aktif. Pada mode Auto, daftar dengan minimal dua penanda nomor diproses sebagai daftar bernomor.</p>
+    <p>Semua proses berjalan di browser Anda; teks tidak dikirim ke mana pun.</p>
+  </footer>
+</div>
+
+<script>
+// ==CORE START==
+const DEFAULTS = { sort: false, punct: true, blank: false, hyphen: true, renumber: false, noise: true, mode: 'auto' };
+
+/* ---------- Header/footer PDF & teks sisipan ---------- */
+const NOISE_INLINE = [
+  /ISSN\s*:\s*[0-9Xx-]{8,10}[^\n|]*\|\s*(?:Page|Halaman|Hal\.?)\s*\d+/gi
+];
+const NOISE_LINES = [
+  /^\s*ISSN\s*:.*$/i,
+  /^\s*e-?Proceeding\b.*\b(?:Page|Halaman)\s*\d+\s*$/i,
+  /^\s*(?:Page|Halaman)\s+\d+\s*$/i,
+  /^\s*(?:DAFTAR\s+PUSTAKA|REFERENSI|REFERENCES|BIBLIOGRAPHY)\s*:?\s*$/i
+];
+
+function parseExtra(extra) {
+  const res = [];
+  String(extra || '').split('\n').forEach(l => {
+    l = l.trim();
+    if (!l) return;
+    const m = l.match(/^\/(.+)\/([a-z]*)$/i);
+    try {
+      if (m) res.push(new RegExp(m[1], m[2].replace(/[gy]/g, '')));
+      else res.push(new RegExp(l.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
+    } catch (e) { /* pola tidak valid diabaikan */ }
+  });
+  return res;
+}
+
+function stripNoise(t, extra) {
+  let removed = 0;
+  // judul "Daftar Pustaka" yang menempel di awal teks, mis. "Daftar Pustaka Agung, G. (2000)…"
+  t = t.replace(/^\s*(?:DAFTAR\s+PUSTAKA|REFERENSI|REFERENCES|BIBLIOGRAPHY)\s*:?[ \t]+(?=\S)/i, () => { removed++; return ''; });
+  NOISE_INLINE.forEach(re => { t = t.replace(re, () => { removed++; return ''; }); });
+  const pats = NOISE_LINES.concat(parseExtra(extra));
+  const kept = t.split('\n').filter(line => {
+    if (pats.some(re => re.test(line))) { removed++; return false; }
+    return true;
+  });
+  return { text: kept.join('\n'), removed };
+}
+
+/* ---------- URL terpotong antar baris ---------- */
+function joinUrls(s) {
+  const lines = s.split('\n');
+  const out = [];
+  for (const line of lines) {
+    if (out.length) {
+      const prev = out[out.length - 1].replace(/\s+$/, '');
+      const m = prev.match(/(?:https?:\/\/|www\.)\S*$/i);
+      const cur = line.replace(/^\s+/, '');
+      if (m && cur && !/[.,;:]$/.test(prev)) {
+        const tok = cur.split(/\s/)[0];
+        if (/^[a-z0-9\/_~-][a-z0-9\-._~:\/?#@!$&'()*+,;=%]*$/.test(tok) && !/^\d{4}[.,]?$/.test(tok)) {
+          const url = m[0];
+          const lastSeg = url.slice(url.lastIndexOf('/') + 1);
+          // slug berhubung tanda hubung yang terputus: pulihkan "-"
+          const sep = (!/[\/\-_.=?&#]$/.test(url) && lastSeg.indexOf('-') >= 0 && !/^[\/\-_.]/.test(cur)) ? '-' : '';
+          out[out.length - 1] = prev + sep + cur;
+          continue;
+        }
+      }
+    }
+    out.push(line);
+  }
+  return out.join('\n');
+}
+
+/* ---------- Pembersihan satu entri ---------- */
+function clean(s, o) {
+  s = s.replace(/[­​﻿]/g, '').replace(/ /g, ' ');
+  s = joinUrls(s);
+  // Kata terpotong di akhir baris: "Com-\nponent" -> "Component"
+  if (o.hyphen) {
+    s = s.replace(/([A-Za-zÀ-ɏ])-[ \t]*\n[ \t]*(?=[a-zß-ÿ])/g, '$1');
+  }
+  // Tanda hubung lain di akhir baris dipertahankan tanpa spasi: "e-\nProceeding" -> "e-Proceeding"
+  s = s.replace(/(\S)-[ \t]*\n[ \t]*(?=\S)/g, '$1-');
+  s = s.replace(/\s+/g, ' ');
+  s = s.replace(/(\((?:1[5-9]|20)\d\d[a-z]?\))\s+\./g, '$1.');   // "(2018) ." -> "(2018)."
+
+  // Lindungi URL dari perbaikan tanda baca
+  const urls = [];
+  s = s.replace(/(?:https?:\/\/|www\.)[^\s<>“”"]+/gi, u => {
+    const mt = u.match(/[.,;:]+$/);
+    const tail = mt ? mt[0] : '';
+    const core = tail ? u.slice(0, -tail.length) : u;
+    urls.push(core);
+    return '\u0001' + (urls.length - 1) + '\u0002' + tail;
+  });
+
+  if (o.punct) {
+    s = s.replace(/\s+([,.;:!?%])/g, '$1');
+    s = s.replace(/\s+([)\]])/g, '$1');
+    s = s.replace(/([(\[])\s+/g, '$1');
+    s = s.replace(/,(\s*,)+/g, ',');
+    s = s.replace(/;(\s*;)+/g, ';');
+    s = s.replace(/(?<!\.)\.{2}(?!\.)/g, '.');
+    s = s.replace(/([,;])(?=[A-Za-zÀ-ɏ])/g, '$1 ');
+    s = s.replace(/(?<=\p{Ll}{2})\.(?=\p{Lu}\p{Ll}{2})/gu, '. ');   // "Numerik.Graha" -> "Numerik. Graha"
+    s = s.replace(/(?<=\p{L}{3}):(?=\p{L})/gu, ': ');                // "Yogyakarta:BPFE" -> "Yogyakarta: BPFE"
+    // penulis yang terulang persis: "Brogan, C. Brogan, C. (2010)" -> "Brogan, C. (2010)"
+    s = s.replace(/(\p{Lu}[\p{L}'’\-]+,\s*(?:\p{Lu}\.\s?)+)\s+\1/gu, '$1');
+  }
+
+  s = s.replace(/\u0001(\d+)\u0002/g, (_, i) => urls[+i]);
+  return s.trim();
+}
+
+/* ---------- Mendeteksi awal entri tanpa nomor ---------- */
+const RE_A  = /^[A-Z]\.\s?(?:[A-Za-z]\.\s?){0,3}\s*[A-Z][\p{L}'’-]+/u;      // B. S. Kumar, C. a. Balanis
+const RE_A2 = /^(?:[A-Z]\.\s?){1,4}\s*(?:and|dan|&)\s/;                            // K. H. and M. S. Mahdi
+const RE_B  = /^[A-Z][\p{L}'’-]+,\s+[A-Z]/u;                                  // Librian, Andy
+const RE_C  = /^[A-Z][\p{L}'’-]+\s+(?:[A-Z]\.\s*){1,3}[,\s]/u;                // Alamsyah A., Firmansyah A. F. B.,
+const RE_C2 = /^[A-Z][\p{L}'’-]+\.\s+(?:[A-Z]\.\s*){1,3}/u;                   // Mubarok. M.S.,
+const RE_D  = /^[A-Z][\p{L}'’-]+\.\s+(?:1[5-9]|20)\d\d\b/u;                   // Adiwijaya. 2014.
+const RE_E  = /^(?:[A-Z][\p{L}'’-]+\s+){1,4}[A-Z][\p{L}'’-]+\s*,/u;      // Reynaldi Ananda Pane,
+
+function startScore(s) {
+  if (/^[a-z]/.test(s)) return -5;
+  if (/^(?:\d|\[|[“"‘'(]|[.,;:)\]])/.test(s)) return -3;
+  if (RE_A.test(s) || RE_A2.test(s) || RE_B.test(s) || RE_C.test(s) || RE_C2.test(s) || RE_D.test(s)) return 4;
+  if (RE_E.test(s)) return 2;
+  return 0;
+}
+
+function endScore(p) {
+  if (/\[(?:Accessed|Diakses|Retrieved)[^\]]*\]\.?$/i.test(p)) return 5;
+  if (/[,;:\-–—]$/.test(p) || /[,;:]\s*[”"’']$/.test(p) || /[“"‘(\[]$/.test(p)) return -4;
+  if (/(?:^|[\s,(.\/])c?(?:1[5-9]|20)\d\d[a-z]?[.,)\]]*$/.test(p)) return 4;
+  if (/(?:\bpp?\.\s*|[\s,–-])\d{1,5}\.?$/.test(p)) return 3;
+  if (/\b(?:IEEE|ACM|Springer|Elsevier|Alfabeta|Publishing|Publishers?|Press|Penerbit|Erlangga|Informatika)\.?$/i.test(p)) return 3;
+  if (/[\])]\.?$/.test(p)) return 2;
+  if (/\.$/.test(p)) return 2;
+  if (/[A-Z][\p{L}]{2,}$/u.test(p)) return 1;
+  return 0;
+}
+
+// lines: [{text, blank, forced, anchor}]; K = jumlah nomor yang diharapkan (0 = tidak diketahui)
+function splitRegion(lines, K) {
+  const n = lines.length;
+  if (!n) return [];
+  const forcedCount = lines.filter(l => l.forced).length;
+  const cands = [];
+  for (let i = 1; i < n; i++) {
+    if (lines[i].forced) continue;
+    const sc = startScore(lines[i].text) + endScore(lines[i - 1].text) + (lines[i].blank ? 4 : 0);
+    cands.push({ i, sc });
+  }
+  const T = 5, FLOOR = 3;
+  let chosen = cands.filter(c => c.sc >= T);
+  if (K) {
+    const base = forcedCount + (lines[0].forced ? 0 : 1);
+    const need = Math.max(K - base, 0);
+    if (chosen.length > need) {
+      chosen.sort((a, b) => b.sc - a.sc || a.i - b.i);
+      chosen = chosen.slice(0, need);
+    } else if (chosen.length < need) {
+      const rest = cands.filter(c => c.sc < T && c.sc >= FLOOR).sort((a, b) => b.sc - a.sc || a.i - b.i);
+      chosen = chosen.concat(rest.slice(0, need - chosen.length));
+    }
+  }
+  const starts = new Set([0]);
+  lines.forEach((l, i) => { if (l.forced) starts.add(i); });
+  chosen.forEach(c => starts.add(c.i));
+  const bodies = [];
+  let cur = null;
+  lines.forEach((l, i) => {
+    if (starts.has(i)) { cur = { lines: [], anchor: l.forced ? l.anchor : null }; bodies.push(cur); }
+    cur.lines.push(l.text);
+  });
+  return bodies.map(b => ({ raw: b.lines.join('\n'), anchor: b.anchor }));
+}
+
+const SENT = n => '\u0003' + n + '\u0003';
+
+function toLines(text) {
+  const out = [];
+  let blank = false, pending = null;
+  text.split('\n').forEach(raw => {
+    const s = raw.trim();
+    if (!s) { blank = true; return; }
+    const m = s.match(/^\u0003(\d+)\u0003\s*/);
+    if (m) {
+      const rest = s.slice(m[0].length);
+      if (!rest) { pending = +m[1]; blank = false; return; }
+      out.push({ text: rest, blank: false, forced: true, anchor: +m[1] });
+    } else if (pending !== null) {
+      out.push({ text: s, blank: false, forced: true, anchor: pending });
+      pending = null;
+    } else {
+      out.push({ text: s, blank, forced: false, anchor: null });
+    }
+    blank = false;
+  });
+  return out;
+}
+
+function fmtMarker(n, style) {
+  if (style === 'paren') return '(' + n + ')';
+  if (style === 'dot') return n + '.';
+  return '[' + n + ']';
+}
+
+/* ---------- Author–Year tanpa nomor (APA / Harvard) ---------- */
+// URL yang terpotong spasi dari PDF: ".../Define_Phas e_CTQ_Tree.php" -> disatukan
+function repairSpacedUrls(s) {
+  s = s.replace(/((?:https?:\/\/|www\.)\S*_\S*) ([A-Za-z0-9]*(?:_[\w\-.]*|\.(?:php|html?|aspx?|pdf|jsp)))(?=\s|$)/gi, '$1$2');
+  // query string terpotong spasi: "...&path=71&produc t_id=97," -> "...&product_id=97,"
+  return s.replace(/((?:https?:\/\/|www\.)\S*[?&=\/_][A-Za-z0-9_]*) ([a-z]{1,4}_[\w=&.\-]*)(?=[\s,.)]|$)/g, '$1$2');
+}
+
+/* ---------- Mendeteksi penanda nomor: [n], (n), atau n. ---------- */
+function detectNumbered(t) {
+  const found = [];
+  let style = null, m, re;
+
+  re = /(^|\s)\[(\d{1,4})\]/g;
+  while ((m = re.exec(t))) {
+    found.push({ start: m.index + m[1].length, end: m.index + m[0].length, num: +m[2] });
+  }
+  if (found.length) style = 'bracket';
+
+  if (!style) {
+    re = /^[ \t]*\((\d{1,4})\)/gm;
+    while ((m = re.exec(t))) found.push({ start: m.index, end: m.index + m[0].length, num: +m[1] });
+    if (found.length) style = 'paren';
+  }
+  if (!style) {
+    re = /^[ \t]*(\d{1,3})\.(?=[ \t])/gm;
+    let last = null;
+    while ((m = re.exec(t))) {
+      const n = +m[1];
+      if (last === null || (n > last && n <= last + 5)) {
+        found.push({ start: m.index, end: m.index + m[0].length, num: n });
+        last = n;
+      }
+    }
+    if (found.length) style = 'dot';
+  }
+  return { found, style };
+}
+
+function paragraphResult(t) {
+  const entries = [];
+  t.split(/\n\s*\n/).forEach(p => { if (p.trim()) entries.push({ num: null, raw: p, g: -1, anchor: null }); });
+  return { entries, pools: [], style: null, mode: 'inline', notes: [] };
+}
+
+/* ---------- Author–Year tanpa nomor: "Nama, A., & Nama, B. (2004). Judul…" ---------- */
+const URL_RE = /(?:https?:\/\/|www\.)[^\s)]+/gi;     // berhenti di ")" agar "…com)Brogan, C." tidak ikut termasuk URL
+// Awal entri khusus (tanpa tahun): "Biogas | PT SWEN …" dan "PT. Kencana Online, …"
+const SPECIAL_START = [/^\p{Lu}[\p{L}]+\s*\|\s*\p{Lu}/u, /^(?:PT|CV|UD|PD)\.\s+\p{Lu}[\p{L}]+/u];
+// Penutup entri berbentuk "(diakses pada tanggal …)" / "[Accessed: …]": apa pun yang menyusul adalah entri baru
+const CUE_END_RE = /(?:\((?:diakses|accessed|retrieved|diunduh|dikunjungi)[^()]*\)|\[(?:diakses|accessed|retrieved|diunduh)[^\]]*\])\.?/gi;
+const YEAR_PAREN_SRC = '\\(\\s*(?:(?:1[5-9]|20)\\d\\d[a-z]?|n\\.d\\.|in press)(?:,\\s*[^()]{1,24})?\\s*\\)';
+const PARTICLE = '(?:van|von|de|der|den|di|da|del|bin|binti|al|el|le|la|dos|du)';
+const SURW = '(?:' + PARTICLE + '\\s+)*\\p{Lu}[\\p{L}\'’\\-]+';
+const INI = '\\p{Lu}\\.(?:-\\p{Lu}\\.)?\\s?(?:\\p{L}\\.(?:-\\p{L}\\.)?\\s?){0,3}';   // "A. A." / "P.D.T." / "J. c."
+const P1 = SURW + '(?:\\s+' + SURW + ')?,\\s*' + INI;                 // Adams, A. / Pinto, L. C.
+const PERSON = '(?:' + P1 + '|' + SURW + '|et\\s+al)';                // ... atau "Sudarno" / "et al"
+const SEP = '(?:\\s*,\\s*(?:&|and|dan)\\s+|\\s*,\\s*|\\s+(?:&|and|dan)\\s+|\\s*;\\s*|(?<=\\.)\\s+)';
+const AUTH_RE = new RegExp('^' + PERSON + '(?:' + SEP + PERSON + ')*[.,]?\\s*$', 'u');
+const PARTICLE_START = new RegExp('^(?:' + PARTICLE + '\\s+)+\\p{Lu}', 'u');
+// Tahun tanpa kurung (gaya Harvard): "Rajendra, C., 1994. Judul…" atau "Smith, J. 2004. Judul…"
+const YEAR_BARE_SRC = '(?:,\\s*|(?<=\\p{Lu}\\.)\\s+)(?:1[5-9]|20)\\d\\d[a-z]?(?=\\.)';
+
+// Posisi yang mungkin menjadi awal entri: sesudah akhir kalimat, angka, URL, atau awal baris
+function isCandidate(T, p) {
+  const ch = T[p];
+  if (!/\p{Lu}/u.test(ch) && !PARTICLE_START.test(T.slice(p, p + 24))) return false;
+  if (p === 0) return true;
+  if (T[p - 1] === ')') return true;                           // PDF menempelkan entri: "…com)Brogan, C."
+  if (!/\s/.test(T[p - 1])) return false;
+  let q = p - 1, nl = false;
+  while (q >= 0 && /\s/.test(T[q])) { if (T[q] === '\n') nl = true; q--; }
+  if (q < 0) return true;
+  const c = T[q];
+  if (/[.?!]/.test(c)) return true;
+  if (/[)\]"”’']/.test(c) && q > 0 && /[.?!]/.test(T[q - 1])) return true;
+  if (/\d/.test(c) || c === '\u0001') return true;           // angka halaman/tahun atau URL
+  if (/\.(?:php|html?|aspx?|pdf|jsp)$/i.test(T.slice(Math.max(0, q - 8), q + 1))) return true;
+  if (nl && !/[,;:&\-–(]/.test(c)) return true;           // awal baris (kalimat sebelumnya tidak menggantung)
+  return false;
+}
+
+// Judul/organisasi sebagai "penulis", mis. "Six Sigma DMAIC Process - Define Phase. (2018) . Retrieved from …"
+function entityOK(block, kind) {
+  if (!kind || !block || block.length > 220) return false;
+  if (/[()\[\]]/.test(block)) return false;
+  const body = block.replace(/\.$/, '');
+  if (/\.\s/.test(body)) return false;                         // tidak boleh melintasi batas kalimat
+  if (!/^\p{Lu}/u.test(body)) return false;
+  const words = body.split(' ');
+  if (words.length > 24) return false;
+  if (kind === 'strict') {
+    if (!/\.$/.test(block) || words.length > 8) return false;
+    return words.every(w => /^\p{Lu}[\p{L}\p{N}'’&:\-]*$/u.test(w) || /^(?:of|for|and|dan|the|&|-|–|de|di|dari|untuk)$/i.test(w));
+  }
+  return true;
+}
+
+function findAYStart(T, from, pr) {
+  const cands = [];
+  for (let p = from; p < pr.start; p++) if (isCandidate(T, p)) cands.push(p);
+  const blockOf = p => T.slice(p, pr.start).replace(/\s+/g, ' ').trim();
+  for (const p of cands) {                                      // awal paling awal yang seluruhnya berupa daftar penulis
+    const b = blockOf(p);
+    if (b.length > 700 || !AUTH_RE.test(b)) continue;
+    if (pr.bare && !/\p{Lu}\./u.test(b)) continue;              // tahun tanpa kurung: wajib ada inisial ("Smith, J.")
+    return p;
+  }
+  if (pr.bare) return null;                                     // judul/lembaga hanya berlaku untuk "(YYYY)"
+  const after = T.slice(pr.end, pr.end + 70);
+  const cue = /^\s*[.,]?\s*(?:Retrieved|Diakses|Diunduh|Available|Tersedia|dari\s|from\s|https?:|\u0001)/i.test(after);
+  const dotBefore = /\.\s*$/.test(T.slice(Math.max(0, pr.start - 3), pr.start));
+  const kind = cue ? 'loose' : (dotBefore ? 'strict' : null);
+  if (kind) for (const p of cands) if (entityOK(blockOf(p), kind)) return p;
+  return null;
+}
+
+// Awal entri yang tidak punya penanda tahun di posisi penulis
+function extraStarts(T) {
+  const out = [];
+  let m;
+  const re = new RegExp(CUE_END_RE.source, 'gi');
+  while ((m = re.exec(T))) {                                   // sesudah "(diakses …)" / "[Accessed …]"
+    let q = m.index + m[0].length;
+    while (q < T.length && /\s/.test(T[q])) q++;
+    if (q < T.length && /\p{Lu}/u.test(T[q])) out.push(q);
+  }
+  for (let p = 0; p < T.length; p++) {                         // pola khusus di batas kalimat
+    if (!/\p{Lu}/u.test(T[p])) continue;
+    const head = T.slice(p, p + 40);
+    if (!SPECIAL_START.some(r => r.test(head))) continue;
+    const prev = T.slice(0, p).replace(/\s+$/, '').slice(-1);
+    if (p === 0 || /[.)\]"”’'\d]/.test(prev)) out.push(p);
+  }
+  return out;
+}
+
+// Daftar yang dipisah baris kosong: bila sebagian besar paragraf sudah punya awal entri, sisanya ikut dipecah per paragraf
+function paragraphStarts(T, starts) {
+  const first = T.search(/\S/);
+  if (first < 0) return [];
+  const bounds = [first];
+  const re = /\n[ \t]*\n\s*/g;
+  let m;
+  while ((m = re.exec(T))) { const q = m.index + m[0].length; if (q < T.length) bounds.push(q); }
+  if (bounds.length < 3) return [];
+  let withStart = 0;
+  bounds.forEach((b, i) => {
+    const e = i + 1 < bounds.length ? bounds[i + 1] : T.length;
+    if (starts.some(s => s >= b && s < e)) withStart++;
+  });
+  if (withStart / bounds.length < 0.6) return [];
+  const out = [];
+  bounds.forEach((b, i) => {
+    if (i === 0) return;
+    const prev = T.slice(0, b).replace(/\s+$/, '').slice(-1);
+    if (/[.)\]"”’'\d]/.test(prev) && /[\p{Lu}"“]/u.test(T[b])) out.push(b);
+  });
+  return out;
+}
+
+/* Deteksi awal entri per BARIS (daftar tanpa nomor, tanpa tanda baca rapi):
+   A) "Nama, Nama[ ,|.] YYYY" / "Nama (YYYY)" / "Nama , 5 Desember 2014"   (kuat)
+   B) "Nama,Nama . Judul" tanpa tahun di awal                            (lemah) */
+const NAMETOK = "(?:\\p{Lu}[\\p{L}'’\\-]*\\.?|&|dan|and|et|al\\.?|van|de|der|bin|bt)";
+const LS_NAME = NAMETOK + "(?:\\s*,?\\s*" + NAMETOK + "){0,8}";
+const LS_YEAR = "(?:1[5-9]|20)\\d\\d[a-z]?";
+const LINE_A = new RegExp("^[ \\t]*" + LS_NAME + "\\s*[,.]?\\s*(?:\\(" + LS_YEAR + "\\)|" + LS_YEAR + "(?![\\d\\p{L}])|\\d{1,2}\\s+\\p{L}{3,9}\\.?\\s+" + LS_YEAR + ")", "u");
+const LINE_B = /^[ \t]*\p{Lu}[\p{L}'’\-]+\s*,\s*\p{Lu}[\p{L}'’\-]*(?:\s+\p{Lu}[\p{L}'’\-]*){0,2}\s*\.\s*\p{Lu}\p{Ll}/u;
+function lineStarts(T) {
+  const out = [];
+  const re = /^.+$/gm;
+  let m;
+  while ((m = re.exec(T))) {
+    const line = m[0];
+    if (!line.trim()) continue;
+    const pos = m.index + (line.length - line.replace(/^[ \t]+/, '').length);
+    const probe = line.replace(/\u0001+/g, '');
+    if (LINE_A.test(probe) || LINE_B.test(probe)) out.push(pos);
+  }
+  return out;
+}
+
+function splitAuthorYear(t) {
+  const T = t.replace(URL_RE, u => '\u0001'.repeat(u.length));  // URL dimask: tidak pernah dipecah/dibaca sebagai tahun
+  // Semua penanda tahun: "(2004)" dan "…, 1994." / "J. 2004." — diurutkan menurut posisi
+  const marks = [];
+  let m;
+  const rp = new RegExp(YEAR_PAREN_SRC, 'gi');
+  while ((m = rp.exec(T))) marks.push({ start: m.index, end: m.index + m[0].length, bare: false });
+  const rb = new RegExp(YEAR_BARE_SRC, 'gu');
+  while ((m = rb.exec(T))) marks.push({ start: m.index, end: m.index + m[0].length, bare: true });
+  marks.sort((a, b) => a.start - b.start || a.end - b.end);
+
+  const starts = [];
+  let prevEnd = 0;
+  for (const pr of marks) {
+    if (pr.start < prevEnd) continue;
+    const st = findAYStart(T, prevEnd, pr);
+    if (st !== null) { starts.push(st); prevEnd = pr.end; }
+  }
+  const all = new Set(starts);
+  extraStarts(T).forEach(p => all.add(p));
+  const ls = lineStarts(T);
+  // awal baris yang valid; abaikan yang menempel (<=3 karakter) pada awal yang sudah ada
+  ls.forEach(p => { if (![...all].some(q => Math.abs(q - p) <= 3)) all.add(p); });
+  // awal baris yang sah menang atas awal "di tengah nama" pada baris yang sama (mis. "G. Zill. Dennis (2009)")
+  [...all].forEach(q => { if (ls.some(p => p < q && q - p <= 40 && T.indexOf('\n', p) >= q || (p < q && q - p <= 40 && T.indexOf('\n', p) < 0))) all.delete(q); });
+  paragraphStarts(T, [...all]).forEach(p => all.add(p));
+  starts.length = 0;
+  [...all].sort((a, b) => a - b).forEach(p => starts.push(p));
+  if (!starts.length) return null;
+  const entries = [];
+  if (t.slice(0, starts[0]).trim()) entries.push({ num: null, raw: t.slice(0, starts[0]), g: -1, anchor: null });
+  starts.forEach((s, i) => {
+    entries.push({ num: null, raw: t.slice(s, i + 1 < starts.length ? starts[i + 1] : t.length), g: -1, anchor: null });
+  });
+  return { entries, pools: [], style: null, mode: 'authoryear', notes: [], count: starts.length };
+}
+
+function splitNumbered(t, nb) {
+  const found = nb.found, style = nb.style;
+  const notes = [];
+  const pools = [];
+  let mode = 'inline';
+  const entries = [];
+
+  const pre = t.slice(0, found[0].start);
+  if (pre.trim()) entries.push({ num: null, raw: pre, g: -1, anchor: null });
+
+  const segs = found.map((f, i) => ({
+    num: f.num,
+    raw: t.slice(f.end, found[i + 1] ? found[i + 1].start : t.length)
+  }));
+  const isEmpty = s => !s.raw.trim();
+
+  let i = 0, inlineN = 0, groupN = 0, anchorN = 0;
+  while (i < segs.length) {
+    if (!isEmpty(segs[i])) {
+      entries.push({ num: segs[i].num, raw: segs[i].raw, g: -1, anchor: null });
+      inlineN++; i++;
+      continue;
+    }
+    // Deretan nomor kosong ([1] [2] [3] ...) = blok nomor terpisah
+    let j = i;
+    while (j < segs.length && isEmpty(segs[j])) j++;
+    if (j >= segs.length) {
+      notes.push({ warn: true, t: 'Nomor tanpa teks: ' + segs.slice(i).map(s => fmtMarker(s.num, style)).join(' ') });
+      break;
+    }
+    const pool = segs.slice(i, j + 1).map(s => s.num);   // termasuk nomor yang diikuti teks
+    let k = j + 1;
+    while (k < segs.length && !isEmpty(segs[k])) k++;     // nomor inline di dalam bagian isi
+    let region = segs[j].raw;
+    for (let q = j + 1; q < k; q++) { region += '\n' + SENT(segs[q].num) + segs[q].raw; anchorN++; }
+    const g = pools.length;
+    pools.push(pool);
+    splitRegion(toLines(region), pool.length).forEach(b => {
+      entries.push({ num: null, raw: b.raw, g, anchor: b.anchor });
+    });
+    groupN++;
+    i = k;
+  }
+  if (groupN && inlineN) mode = 'mixed';
+  else if (groupN && anchorN) mode = 'hybrid';
+  else if (groupN) mode = 'detached';
+  return { entries, pools, style, mode, notes };
+}
+
+/* mode: 'auto'     = bernomor ([n], (n), n.) bila ada, jika tidak Author–Year (YYYY), jika tidak per paragraf
+         'numbered' = hanya bernomor;  'ay' = paksa Author–Year */
+function splitEntries(t, mode) {
+  mode = mode || 'auto';
+  const nb = detectNumbered(t);
+  const numbered = () => nb.style ? splitNumbered(t, nb) : paragraphResult(t);
+  if (mode === 'numbered' || mode === 'bracket') return numbered();
+  if (mode === 'ay') {
+    const forced = splitAuthorYear(t);
+    if (forced) return forced;
+    const r = numbered();
+    r.notes = r.notes.concat([{ warn: true, t: 'Mode Author–Year dipilih, tetapi pola "Penulis, I., YYYY." / "Penulis (YYYY)" tidak ditemukan' }]);
+    return r;
+  }
+  if (nb.style === 'bracket') return splitNumbered(t, nb);
+  const ay = splitAuthorYear(t);
+  // "(n)" / "n." di awal baris bisa hanya sisa baris terpotong. Daftar bernomor asli dimulai dari 1;
+  // selain itu, atau bila penanda Author–Year lebih banyak, Author–Year yang dipakai.
+  const genuine = nb.style && nb.found.length >= 2 && nb.found[0].num === 1;
+  if (genuine && !(ay && ay.count > nb.found.length)) return splitNumbered(t, nb);
+  if (ay && ay.count >= 2) return ay;
+  return numbered();
+}
+
+/* ---------- Parse: teks mentah -> entri bersih (belum diurutkan) ---------- */
+function parse(raw, o) {
+  o = Object.assign({}, DEFAULTS, o || {});
+  let t = String(raw).replace(/\r\n?/g, '\n').replace(/\f/g, '\n').replace(/ /g, ' ');
+  const baseNotes = [];
+  if (o.noise !== false || (o.extra && o.extra.trim())) {
+    const r = stripNoise(t, o.noise !== false ? o.extra : o.extra);
+    // bila toggle noise mati, hanya pola kustom yang dipakai
+    if (o.noise === false) {
+      const pats = parseExtra(o.extra);
+      let removed = 0;
+      t = t.split('\n').filter(l => { if (pats.some(re => re.test(l))) { removed++; return false; } return true; }).join('\n');
+      if (removed) baseNotes.push({ warn: false, t: removed + ' baris sisipan dibuang (filter kustom)' });
+    } else {
+      t = r.text;
+      if (r.removed) baseNotes.push({ warn: false, t: r.removed + ' baris header/footer/sisipan PDF dibuang' });
+    }
+  }
+  t = repairSpacedUrls(t);
+  const sp = splitEntries(t, o.mode);
+  const entries = sp.entries
+    .map(e => ({ num: e.num, text: clean(e.raw, o), g: e.g, anchor: e.anchor, manual: false }))
+    .filter(e => e.text);
+  return { entries, pools: sp.pools, style: sp.style, mode: sp.mode, notes: baseNotes.concat(sp.notes) };
+}
+
+/* ---------- Pemasangan nomor ke entri dalam blok nomor terpisah ---------- */
+function assignNumbers(entries, pools) {
+  const counts = pools.map(() => 0);
+  pools.forEach((pool, gi) => {
+    let p = 0;
+    entries.forEach(e => {
+      if (e.g !== gi) return;
+      counts[gi]++;
+      if (e.anchor != null) {
+        const idx = pool.indexOf(e.anchor, p);
+        if (idx >= 0) { p = idx; e.num = pool[p]; p++; } else { e.num = e.anchor; }
+      } else if (p < pool.length) {
+        e.num = pool[p++];
+      } else {
+        e.num = null;
+      }
+    });
+  });
+  return counts;
+}
+
+function flagsFor(text, ay) {
+  const f = [];
+  if (ay && (text.match(/\((?:1[5-9]|20)\d\d[a-z]?\)/g) || []).length > 1) f.push('lebih dari satu (tahun) — mungkin 2 entri tergabung');
+  if (text.length > 600) f.push('sangat panjang (mungkin beberapa entri/teks sisipan)');
+  if (text.length > 40 && !/\b(?:1[5-9]|20)\d\d[a-z]?\b/.test(text)) f.push('tidak ada tahun');
+  if (ay && text.length > 60 && !/\b(?:1[5-9]|20)\d\d[a-z]?\b/.test(text.slice(0, 60)) && /\b(?:1[5-9]|20)\d\d[a-z]?\W*$/.test(text)) f.push('tahun hanya di akhir — periksa apakah awal entri (penulis) sudah benar');
+  if (ay && /\b(?:and|the)(?=(?:crude|oil|gold|price|rate|dollar)\b)|[a-z]{2}[A-Z][a-z]{2}/.test(text.replace(/https?:\/\/\S+|www\.\S+/g, ''))) f.push('spasi/kata menempel — periksa ejaan');
+  const letters = (text.match(/\p{L}/gu) || []).length, digits = (text.match(/\d/g) || []).length;
+  if (text.length > 80 && digits > letters * 0.5) f.push('banyak angka (mirip tabel)');
+  if ((text.match(/\[(?:Accessed|Diakses)/gi) || []).length > 1) f.push('lebih dari satu [Accessed…]');
+  return f;
+}
+
+/* ---------- Analisis + format akhir ---------- */
+function analyze(entries, parsed, o) {
+  o = Object.assign({}, DEFAULTS, o || {});
+  const style = parsed.style;
+  const notes = parsed.notes.slice();
+  const counts = assignNumbers(entries, parsed.pools);
+
+  parsed.pools.forEach((pool, gi) => {
+    if (counts[gi] !== pool.length) {
+      const rng = fmtMarker(pool[0], style) + '–' + fmtMarker(pool[pool.length - 1], style);
+      notes.push({ warn: true, t: 'Jumlah nomor ' + rng + ' (' + pool.length + ') ≠ jumlah entri terdeteksi (' + counts[gi] + ') — perbaiki dengan ✂ / ↑' });
+    }
+  });
+
+  const nums = entries.filter(e => e.num !== null).map(e => e.num);
+  if (nums.length) {
+    const outOfOrder = nums.some((n, i) => i > 0 && n < nums[i - 1]);
+    if (outOfOrder && !o.sort) notes.push({ warn: true, t: 'Urutan nomor tidak berurutan — aktifkan "Urutkan numerik"' });
+    const seen = new Set(), dups = new Set();
+    nums.forEach(n => { seen.has(n) ? dups.add(n) : seen.add(n); });
+    if (dups.size) notes.push({ warn: true, t: 'Nomor ganda: ' + [...dups].sort((a, b) => a - b).map(n => fmtMarker(n, style)).join(' ') });
+    const min = Math.min(...nums), max = Math.max(...nums);
+    if (max - min < 2000) {
+      const missing = [];
+      for (let n = min; n <= max; n++) if (!seen.has(n)) missing.push(n);
+      if (missing.length) {
+        notes.push({ warn: true, t: 'Nomor hilang: ' + missing.slice(0, 10).map(n => fmtMarker(n, style)).join(' ') + (missing.length > 10 ? ' …' : '') });
+      }
+    }
+  }
+
+  let rows = entries.map((e, idx) => ({ idx, num: e.num, text: e.text, g: e.g, manual: !!e.manual }));
+  if (o.sort) {
+    rows.sort((a, b) => {
+      if (a.num === null && b.num === null) return a.idx - b.idx;
+      if (a.num === null) return -1;
+      if (b.num === null) return 1;
+      return a.num - b.num || a.idx - b.idx;
+    });
+  }
+  if (o.renumber && style) {
+    let c = 1;
+    rows.forEach(r => { if (r.num !== null || r.manual) r.num = c++; });
+  }
+  let suspicious = 0;
+  rows.forEach(r => { r.flags = flagsFor(r.text, parsed.mode === 'authoryear'); if (r.flags.length) suspicious++; });
+
+  const text = rows
+    .map(r => (r.num !== null && style ? fmtMarker(r.num, style) + ' ' : '') + r.text)
+    .join(o.blank ? '\n\n' : '\n');
+  return { rows, text, style, mode: parsed.mode, notes, suspicious };
+}
+
+function processText(raw, o) {
+  o = Object.assign({}, DEFAULTS, o || {});
+  if (!raw || !raw.trim()) return { text: '', count: 0, style: null, mode: 'inline', notes: [], rows: [], suspicious: 0 };
+  const p = parse(raw, o);
+  const res = analyze(p.entries.map(e => Object.assign({}, e)), p, o);
+  res.count = res.rows.length;
+  return res;
+}
+// ==CORE END==
+
+(function () {
+  const $ = id => document.getElementById(id);
+  const input = $('input'), output = $('output'), status = $('status'), extra = $('extra');
+  const btnCopy = $('btnCopy'), btnClear = $('btnClear');
+  const optIds = { sort: 'optSort', punct: 'optPunct', blank: 'optBlank', hyphen: 'optHyphen', renumber: 'optRenumber', noise: 'optNoise' };
+  const PARSE_OPTS = ['punct', 'hyphen', 'noise'];
+  const STORE = 'pustaka-cleaner-options-v2';
+
+  const SAMPLE_A = `[1] Ahmad Azhari, Adhi Susanto, Indah Soesanti, "Cognitive Task Berdasarkan Hasil Ekstraksi Ciri Gelombang
+Otak," Seminar Nasional Teknologi Informasi dan Multimedia, p. 7, 2015.
+[2] V. C. R. NAIBAHO, Klasifikasi Emosi Melalui Sinyal EEG yang Dihasilkan Otak dengan Menggunakan
+Discrete Wavelet Transform dan Backpropagation Artificial Neural Network, Bandung: Universitas Telkom,
+2015.
+[3] V. Naibaho, "Klasifikasi Emosi Melalui Sinyal EEG yang Dihasilkan Otak dengan Menggunakan Discrete
+Wavelet Transform dan Backpropagation Artificial Neural Network," e-Proceeding of Engineering, vol. 2,
+p. 1536, 2015.
+[4] R. W. HUTABRI, ANALISIS PERFORMANSI SISTEM DETEKSI KATARAK PADA CITRA MATA
+DIGITAL MENGGUNAKAN METODE PRINCIPAL COMPONENT ANALYSIS (PCA) DAN KNEAREST NEIGHBOR (K-NN), Bandung: Telkom University, 2018.
+[5] N. Bhatia, Vandana, Survey of Nearest Neighbor Techniques,, 2010.
+[6] A. S. G. W. Wohingati, "ALAT PENGUKUR DETAK JANTUNG MENGGUNAKAN PULSESENSOR
+BERBASIS ARDUINO UNO R3 YANG DIINTEGRASIKAN DENGAN BLUETOOTH," GEMA
+TEKNOLOGI, vol. 17, pp. 65-71, 2013.
+[7] O. RENANDER, Analisis Semiotika Roland Barthes Tentang Representasi Ketidakadilan Vindkatif Pada
+Film, Bandung: Universitas Telkom, 2017.`;
+
+  const SAMPLE_B = `[1]
+[2]
+[3]
+[4]
+[5]
+[6]
+[7]
+[8]
+[9]
+[10]
+D. K. Barton and S. A. Leonov, Radar technology encyclopedia. 1997.
+L. Aditama, A. Fahmi, and E. Ali, “Desain dan Implementasi Radar Jarak Pendek Design and
+Implenetation of Short Range Radar System,” vol. 2, no. 3, pp. 6932–6938, 2015.
+N. Safitri, “PHASED ARRAY ANTENNA 4 × 4 PADA FREKUENSI S-BAND UNTUK RADAR 3D
+DESIGN AND REALIZATION 4 × 4,” 2017.
+T. Shu, B. Tang, M. Zhang, X. Liu, and W. Yu, “Advanced digital beamforming technique for target
+height finding in phased array 3D radar systems,” IEEE Int. Symp. Phased Array Syst. Technol., pp.
+704–708, 2013.
+F. T. Ui, “Rancang bangun simulasi..., Muhammad Kaukab, FT UI,” 2008.
+Y. Yang, Y. Wang, and A. E. Fathy, “Design of Compact Vivaldi Antenna Arrays for Uwb See Through
+Wall Applications,” Prog. Electromagn. Res., vol. 82, pp. 401–418, 2008.
+G. K. Pandey, H. S. Singh, P. K. Bharti, A. Pandey, and M. K. Meshram, “High Gain Vivaldi Antenna
+for Radar and Microwave Imaging Applications,” Int. J. Signal Process. Syst., vol. 3, no. 1, pp. 35–39,
+2014.
+C. a. Balanis, Antenna Theory: Analysis and Design, vol. 28, no. 3. 2012.
+Y. Erdogan, “Parametric Study and Design of Vivaldi Antennas and Arrays,” no. March, 2009.
+Z. Fatimah, “PERANCANGAN DAN REALISASI ANTENA PHASED ARRAY MIKROSTRIP 1×4
+X-BAND Zillya,” vol. 2, no. 1, pp. 1–8, 2014.
+[11]
+[12]
+[13]
+[14]
+J. D. Kraus and R. J. Marhefka, “Antennas for all applications,” Antennas for all applications, by Kraus,
+John Daniel; Marhefka, Ronald J. New York: McGraw-Hill, c2002., vol. 1, no. 34. pp. 6307–6311, 2002.
+Iulian Rosu, “Phase shifters,” Group, pp. 200–212, 1999.
+K. H. and M. S. Mahdi, “(( Design of Five Bit Digital Phase Shifter )),” pp. 169–179, 2012.
+D. Pozar, Microwave Engineering Fourth Edition. 2005.`;
+
+  const SAMPLE_C = `[1]
+[2]
+[3]
+[4]
+[5]
+[6]
+[7]
+[8]
+[9]
+[10]
+[11]
+[12]
+[13]
+[14]
+[15]
+[16]
+[17]
+[18]
+[19]
+[20]
+[21]
+[22]
+[23]
+[24]
+S. P. Sari, “Masuki Era Digital, Nih Persiapan yang Perlu Dilakukan Pemuda Indonesia,” Okezone News,
+2017. [Online]. Available: https://news.okezone.com/read/2017/08/11/65/1754124/masuki-era-digital
+nih-persiapan-yang-perlu-dilakukan-pemuda-indonesia. [Accessed: 02-Feb-2018].
+[2]A. P. Prasetyono, “Revolusi Industri Ke-4 dan Integrasinya dalam Tata Kelola Negara,” Ristek Dikti, 2017.
+[Online]. Available: https://ristekdikti.go.id/revolusi-industri-ke-4-dan-integrasinya-dalam-tata-kelola
+negara/. [Accessed: 02-Feb-2018].
+[3]S. Tanaka and A. Jatowt, “Supporting News Article Understanding by Detecting Subject-Background
+Event Relations,” 2016 IEEE/WIC/ACM Int. Conf. Web Intell., pp. 256–263, 2016.
+ISSN : 2355-9365 e-Proceeding of Engineering : Vol.5, No.2 Agustus 2018 | Page 2654
+[4]T. Saito and  O. Uchida, “Automatic Labeling for News Article Classification Based on Paragraph Vector,”
+2017 9th Int. Conf. Inf. Technol. Electr. Eng., 2017.
+[5]S. Kanj, F. Abdallah, and T. Denœux, “Editing training data for multi-label classification with the k-nearest
+neighbors rule,” Pattern Anal. Appl., vol. 19, no. January 2015, 2016.
+[6]N. Zechner, “The Past, Present and Future of Text Classification,” in 2013 European Intelligence and
+Security Informatics Conference, 2013, p. 230.
+B. S. Kumar and V. Ravi, “A Survey of the Applications of Text Mining in Financial Domain,” Know.
+Based Syst., vol. 114, no. C, pp. 128–147, Dec. 2016.
+V. Korde, “Text Classification and Classifiers:A Survey,” Int. J. Artif. Intell. Appl., vol. 3, pp. 85–99,
+2012.
+M. S. Sorower, “A Literature Survey on Algorithms for Multi-label Learning,” Semantic Sholar, 2010.
+Librian, Andy, “Natural Language Processing (NLP) Tools for Bahasa Indonesia,” Github, 2016. [Online].
+Available: https://github.com/jsastrawi/jsastrawi. [Accessed: 30-April-2018].
+C. S. Utami, M. A. Mukid, Sugito, Klasifikasi Kinerja Perusahaan di Indonesia dengan Menggunakan
+Metode Weighted K Nearest Neighbor (Studi Kasus: 436 Perusahaan Yang Terdaftar Di Bursa Efek
+Indonesia Tahun 2015), 2017
+H. Kurt, S. Maxwell dan W. Halbert, “Multilayer Feedforward Network are Universial Approximators,”
+Neural Networks, vol. 2, no. 5, pp. 359-366, 1989.
+Kusumadewi, Sri, “Membangun Jaringan Syaraf  Tiruan Menggunakan MATLAB & EXCEL LINK”,
+Graha Ilmu, Yogyakarta, 2004
+Read, Jesse, “Multi-label classfication”, Department of Information and Computer Science, Finland, 2015
+Adiwijaya. 2014. Aplikasi Matriks dan Ruang Vektor. Yogyakarta, Graha Ilmu 1, 210
+Adiwijaya. 2016, Matematika Diskrit dan Aplikasinya, Bandung, Alfabeta
+Reynaldi Ananda Pane, Mohamad Syahrul Mubarok, Nanang  Saiful Huda, Adiwijaya, 2018. A Multi
+lable Classfication on Topics of Quranic Verses in English Translation using multinomial Naïve Bayes. In
+2018 6th International Conference on Information and Communication Technology (ICoICT). IEEE
+Al Mira Khonsa Izzaty, Mohamad Syahrul Mubarok. 2018. A Multi-lable Classification on Topics of
+Quranic Verses in English Translation Using Tree Augmented Naive Bayes. In 2018 6th International
+Conference on Information and Communication Technology (ICoICT). IEEE
+Asriyanti Indah Pratiwi, Adiwijaya. 2018. On the Feature Selection and Classfication Based on
+Information Gain for Document Sentiment Analysis. Applied Computational Intelligence and Soft
+Computing, 2018.
+Mubarok. M.S., Adiwijaya and Aldhi, M.D., 2017. Aspect-based sentiment analysis to review products
+using Naive Bayes. In AIP Conference Proceedings (Vol. 1867, No. 1, p. 020060). AIP Publishing.
+Alamsyah A., Syawiluna M., 2018. Mapping Organization Knowledge Network and Social Media Based
+Reputation Management, Journal of Data Science and Its Applications (JDSA), 1(1), pp.39-48.
+Firmansyah A. F. B., Pramana, S., 2018. Ensemble Based Gustafson Kessel Fuzzy Clustering, Journal of
+Data Science and Its Applications (JDSA), 1(1), pp.1-9.
+Adiwijaya, M. N. Aulia, M. S. Mubarok, W. U. Novia, and F. Nhita. A comparative study of mfcc-knn
+and lpc-knn for hijaiyyah letters pronounciation classification system. In Information and Communication
+Technology (ICoIC7), 2017 5th International Conference on, pages 1–5. IEEE, 2017.
+H. Aydadenta and Adiwijaya. A clustering approach for feature selection in microarray data classification
+using random forest. Journal of Information Processing System, 14(5), 2018.`;
+
+  const SAMPLE_D = `Adams, A., Kiemele, M., Pollack, L., & Quan, T. (2004). Lean Six Sigma: A Tools Guide. Colorado Springs: Air Academy Associates. Andersson, R., Eriksson, H., & Torstensson, H. (2006). Similarities and Differences between TQM, Six Sigma and Llean. The TQM Magazine, Vol. 18 Issue: 3, 282-296. Antony, J., Vinodh, S., & Gijo, E. (2016). Lean Six Sigma for Small and Medium Sized Enterprises. Boca Raton: Taylor & Francis Group. Aryani, D., & Rosinta, F. (2011). Pengaruh Kualitas Layanan terhadap Kepuasan Pelanggan dalam Membentuk Loyalitas Pelanggan. Jurnal Ilmu Administrasi dan Organisasi Universitas Indonesia 17(2), 114-126. Blanchard, B., & Fabricky, W. (1990). Fabricky. System Engineering and Analysis, 2nd ed. New Jersey: Prentice-Hall. Chiarini, A. (2011). Japanese total quality control, TQM, Deming's system of profound knowledge, BPR, lean and Six Sigma: comparison and discussion. International Journal of Lean Six Sigma 2, no. 4, 332-355. Crosby, P. (1979). Quality is Free. New York: McGraw-Hill. Dewi, S. K. (2012). Minimasi Defect Produk dengan Konsep Six Sigma. Jurnal Teknik Industri Universitas Muhammadiyah Malang, 13(1), 43-50. Dhillon, B. (2002). Engineering Maintenance: A Modern Approach. New York: CRC Press. Duckworth, H. A., & Hoffmeier, A. (2016). Six Sigma Approach to Sustainability. Boca Raton: Taylor & Francus Group. Ebeling, C. (2004). An Introduction to Reliability and Maintainability Engineering. Tata McGraw-Hill Education. Eckes, G. (2001). Making Six Sigma Last: Managing The Balance between Cultural and Technical Change. John Wiley and Sons. Evans, J., & Lindsay, W. (2005). An Introduction to Six Sigma and Process Improvement. Mason, OH: Thomson South-Western. Gasperz, V., & Fontana, A. (2011). Lean Six Sigma for Manufacturing and Service Industries. Bogor: Vinchristo Publication. Magnusson, K., Kroslid, D., Bergman, B., Häyhänen, P., & Mills, D. (2003). Six Sigma: The Pragmatic Approach. Studentlitteratur. Marquez, A., Leon, P., & Fernandez, J. (2009). The Maintenance Management Framework. Journal of Quality in Maintenance Engineering, 15 (2), 167-178. Montgomery, D. (2005). Introduction to Statistical Quality Control, Fifth Edition. New York: John Wiley & Sons, Inc. Moubray, J. (1991). Reliability Centered Maintenance. London: Butterworth-Heinemann. Mulyadi, W., Tarigan, R. E., & Widjaja, A. E. (2016). Pengaruh Inovasi, Kreativitas, dan Kepuasan Konsumen terhadap Keunggulan Kompetitif: Sebuah Studi Kasus. Prosiding Seminar Nasional Inovasi dan Teknologi Informasi, 1610-1615. Muralidharan, K. (2015). Six Sigma for Organizational Exellence: A Statistical Approach. New Delhi: Springer India. Pande, P., Neuman, R., & Cavanagh, R. (2001). Six Sigma Way Team Fieldbook: At Last, We're a Team. McGraw Hill Professional. Patel, S. (2016). The Tactical Guide to Six Sigma Implementation. New York: Taylor & Francis Group. Porter, M. (2008). Competitive Advantage: Creating and Sustaining Superior Performance. Simon and Schuster. Primastuti, N. B., Sudarno, & Suparti. (2014). Pengontrolan Kualitas Produk Menggunakan Metode Diagram Kontrol Multivariat np (Mnp) dalam Usaha Peningkatan Kualitas (Studi Kasus di PT Coca-Cola Amatil Indonesia (CCAI) Semarang). Jurnal Gaussian Universitas Diponegoro, 111-120. Pyzdek, T., & Keller, P. A. (2014). The Six Sigma Handbook. New York: McGraw-Hill Education. Six Sigma DMAIC Process - Define Phase - CTQ Drilldown Tree. (2018) . Retrieved from Sixsigma Institute: https://www.sixsigmainstitute.org/Six_Sigma_DMAIC_Process_Define_Phas e_CTQ_Drilldown_Tree.php Tenera, A., & Pinto, L. C. (2014). A Lean Six Sigma (LSS) Project Management Improvement Model. Procedia - Social and Behavioral Sciences 119, 912-920.`;
+
+  const SAMPLE_E = `Algifari,1997. Analisis Regresi: Teori,kasus dan solusi.
+Yogyakarta:BPFE
+Akram,Farooq . Commodity prices,interest rates and
+the dollar. From www.elsevier.com/locate/etmode,
+2009
+Bank Indonesia , 5 Desember 2014 . www.bi.go.id
+Dedy Pratikno. 2009. Pengaruh Nilai Tukar Rupiah Terhadap Ekspor Non Migas di
+Indonesia. Jurnal Ekonomi dan Bisnis, Malang.
+Fadlisyah, 2009. Algoritma Genetik. Graha
+Ilmu,Jakarta
+Gujarati, Damodar, 1999 , Ekonometrika Dasar ,
+Erlangga, Jakarta.
+G. Zill. Dennis (2009). A First Course In Differential Equations With Modeling
+Applications. Brooks/Cole, Boston.
+Mankiw, N. Gregory., 2006, Teori Makroekonomi,
+Erlangga, Jakarta.
+Steven C. Chapra , Raymond P Canale, 1994. Metode Numerik untuk Teknik.
+UI Press, Jakarta.
+Steven C. Chapra , Raymond P Canale, 2002. Numerical Methods for Engineers.
+McGraw-Hill, New York.
+Sulusu,2008. Metode Numerik.Graha Ilmu Yogyakarta
+Suyanto ,2005. Algoritma Genetika dengan Matlab.
+Williamson, Richard E. (1996). Introduction to Differential Equations and
+Dynamical Systems. McGraw-Hill, New York.
+Wang, Yu Shan .Dynamic transmission effects between
+the interest rate, the US dollar, and gold andcrude oil
+prices. From www.elsevier.com/locate/etmode, 2013
+Zukhri Zainudin,2014. Algoritma Genetika.Andi`;
+  let parsed = null, working = [], edited = false, splitIdx = -1, current = '';
+
+  function getOptions() {
+    const o = {};
+    for (const k in optIds) o[k] = $(optIds[k]).checked;
+    o.extra = extra.value;
+    o.mode = $('optMode').value;
+    return o;
+  }
+  function loadOptions() {
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(STORE) || '{}'); } catch (e) {}
+    for (const k in optIds) $(optIds[k]).checked = (k in saved) ? !!saved[k] : DEFAULTS[k];
+    if (typeof saved.mode === 'string') $('optMode').value = saved.mode;
+    if (typeof saved.extra === 'string') {
+      extra.value = saved.extra;
+      if (saved.extra.trim()) extra.closest('details').open = true;
+    }
+  }
+  function saveOptions() {
+    try { localStorage.setItem(STORE, JSON.stringify(getOptions())); } catch (e) {}
+  }
+
+  const styleLabel = { bracket: 'Penanda [n]', paren: 'Penanda (n)', dot: 'Penanda n.' };
+  const modeLabel = {
+    detached: 'Nomor terpisah → dipasangkan berurutan',
+    hybrid: 'Nomor terpisah + nomor inline (didedupe)',
+    authoryear: 'Author–Year (YYYY) terdeteksi',
+    mixed: 'Campuran: inline + nomor terpisah'
+  };
+
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+
+  function reparse() {
+    if (!input.value.trim()) { parsed = null; working = []; edited = false; splitIdx = -1; renderOut(); return; }
+    parsed = parse(input.value, getOptions());
+    working = parsed.entries.map(e => Object.assign({}, e));
+    edited = false;
+    splitIdx = -1;
+    renderOut();
+  }
+
+  function doSplit(idx, wi) {
+    const e = working[idx];
+    const words = e.text.split(' ');
+    if (wi <= 0 || wi >= words.length) return;
+    const a = words.slice(0, wi).join(' '), b = words.slice(wi).join(' ');
+    e.text = a;
+    working.splice(idx + 1, 0, { num: null, text: b, g: e.g, anchor: null, manual: e.g < 0 });
+    edited = true; splitIdx = -1;
+    renderOut();
+  }
+  function doMerge(aIdx, bIdx) {
+    working[aIdx].text = (working[aIdx].text + ' ' + working[bIdx].text).trim();
+    working.splice(bIdx, 1);
+    edited = true; splitIdx = -1;
+    renderOut();
+  }
+  function doDelete(idx) {
+    working.splice(idx, 1);
+    edited = true; splitIdx = -1;
+    renderOut();
+  }
+
+  function renderOut() {
+    const o = getOptions();
+    output.textContent = '';
+    status.textContent = '';
+    if (!parsed || !working.length) {
+      output.textContent = 'Hasil akan muncul di sini.';
+      output.className = 'output empty';
+      current = '';
+      btnCopy.disabled = true;
+      return;
+    }
+    const res = analyze(working, parsed, o);
+    current = res.text;
+    output.className = 'output' + (o.blank ? ' spaced' : '');
+    btnCopy.disabled = !res.text;
+
+    res.rows.forEach((r, di) => {
+      const row = el('div', 'row' + (r.flags.length ? ' flag' : '') + (splitIdx === r.idx ? ' splitting' : ''));
+      const mk = el('div', 'mk');
+      if (r.num !== null && res.style) mk.textContent = fmtMarker(r.num, res.style);
+      else if (r.g >= 0) { mk.textContent = '[?]'; mk.classList.add('q'); mk.title = 'Entri ini kelebihan: tidak ada nomor yang tersisa'; }
+
+      const body = el('div', 'body');
+      const txt = el('div', 'txt');
+      if (splitIdx === r.idx) {
+        const words = r.text.split(' ');
+        words.forEach((w, wi) => {
+          const sp = el('span', 'w' + (wi === 0 ? ' first' : ''), w);
+          if (wi > 0) sp.title = 'Mulai entri baru dari kata ini';
+          sp.addEventListener('click', () => doSplit(r.idx, wi));
+          txt.appendChild(sp);
+          if (wi < words.length - 1) txt.appendChild(document.createTextNode(' '));
+        });
+      } else {
+        txt.textContent = r.text;
+      }
+      body.appendChild(txt);
+      if (r.flags.length) body.appendChild(el('div', 'why', '⚠ Mencurigakan: ' + r.flags.join('; ')));
+
+      const acts = el('div', 'acts');
+      const bSplit = el('button', '', '✂');
+      bSplit.type = 'button';
+      bSplit.title = 'Pecah entri: klik kata tempat entri baru dimulai';
+      bSplit.addEventListener('click', () => { splitIdx = (splitIdx === r.idx) ? -1 : r.idx; renderOut(); });
+      const bMerge = el('button', '', '↑');
+      bMerge.type = 'button';
+      bMerge.title = 'Gabung ke entri sebelumnya';
+      bMerge.disabled = di === 0;
+      bMerge.addEventListener('click', () => doMerge(res.rows[di - 1].idx, r.idx));
+      const bDel = el('button', '', '✕');
+      bDel.type = 'button';
+      bDel.title = 'Hapus entri ini (teks sisipan/tabel nyasar)';
+      bDel.addEventListener('click', () => doDelete(r.idx));
+      acts.append(bSplit, bMerge, bDel);
+
+      if (res.style) row.append(mk, body, acts); else row.append(body, acts);
+      output.appendChild(row);
+    });
+
+    const chip = (t, warn) => { status.appendChild(el('span', 'chip' + (warn ? ' warn' : ''), t)); };
+    chip(res.rows.length + ' entri');
+    chip(res.style ? styleLabel[res.style] : (res.mode === 'authoryear' ? 'Tanpa nomor' : 'Tanpa penanda nomor (dipisah per paragraf)'));
+    if (modeLabel[res.mode]) chip(modeLabel[res.mode]);
+    res.notes.forEach(n => chip(n.t, n.warn));
+    if (res.suspicious) chip(res.suspicious + ' entri mencurigakan (disorot kuning)', true);
+    if (splitIdx >= 0) chip('Mode pecah: klik kata tempat entri baru dimulai (Esc = batal)');
+    if (edited) {
+      const b = el('button', '', '↺ Reset edit manual');
+      b.type = 'button';
+      b.addEventListener('click', reparse);
+      status.appendChild(b);
+    }
+  }
+
+  let timer = null;
+  function scheduleReparse() { clearTimeout(timer); timer = setTimeout(reparse, 120); }
+  input.addEventListener('input', scheduleReparse);
+  extra.addEventListener('input', () => { saveOptions(); scheduleReparse(); });
+  for (const k in optIds) {
+    $(optIds[k]).addEventListener('change', () => {
+      saveOptions();
+      if (PARSE_OPTS.indexOf(k) >= 0) reparse(); else renderOut();
+    });
+  }
+  $('optMode').addEventListener('change', () => { saveOptions(); reparse(); });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && splitIdx >= 0) { splitIdx = -1; renderOut(); }
+  });
+
+  btnCopy.addEventListener('click', async () => {
+    if (!current) return;
+    let ok = false;
+    try { await navigator.clipboard.writeText(current); ok = true; } catch (e) {}
+    if (!ok) {
+      const ta = document.createElement('textarea');
+      ta.value = current; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { ok = document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta);
+    }
+    btnCopy.textContent = ok ? 'Tersalin ✓' : 'Gagal menyalin';
+    btnCopy.classList.toggle('done', ok);
+    setTimeout(() => { btnCopy.textContent = 'Copy Output'; btnCopy.classList.remove('done'); }, 1500);
+  });
+
+  btnClear.addEventListener('click', () => { input.value = ''; reparse(); input.focus(); });
+  $('btnSampleA').addEventListener('click', () => { input.value = SAMPLE_A; reparse(); });
+  $('btnSampleB').addEventListener('click', () => { input.value = SAMPLE_B; reparse(); });
+  $('btnSampleC').addEventListener('click', () => { input.value = SAMPLE_C; reparse(); });
+  $('btnSampleD').addEventListener('click', () => { input.value = SAMPLE_D; reparse(); });
+  $('btnSampleE').addEventListener('click', () => { input.value = SAMPLE_E; reparse(); });
+
+  loadOptions();
+  reparse();
+  input.focus();
+})();
+</script>
+</body>
+</html>
