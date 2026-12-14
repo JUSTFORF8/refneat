@@ -324,6 +324,85 @@ function normalizeMarkers(t) {
   return out + t.slice(pos);
 }
 
+/* ---------- Header kategori (Buku / Jurnal / Website …) & pemecahan per bagian ---------- */
+const SEC_WORDS = '(?:Buku|Jurnal|Web\\s?site|Situs(?:\\s+Web)?|Internet|Sumber\\s+Internet|Laman|Artikel|Skripsi|Tesis|Disertasi|Prosiding|Laporan|Peraturan|Dokumen|Lain-?lain|Books?|Journals?|Websites?)(?:\\s+(?:Online|Referensi))?';
+const SEC_LINE = new RegExp('^[ \\t]*(' + SEC_WORDS + ')[ \\t]*[:：]?[ \\t]*$', 'i');
+const SEC_GLUED = new RegExp('^([ \\t]*' + SEC_WORDS + ')[ \\t]*[:：][ \\t]+(?=\\S)', 'gim');
+const WEB_CAT = /^(?:web\s?site|situs|internet|sumber\s+internet|laman|website)/i;
+
+function findSections(t) {
+  t = t.replace(SEC_GLUED, '$1:\n');                       // "Buku : Arikunto, S. …" -> header di baris sendiri
+  const lines = t.split('\n');
+  const isHeader = (i) => {
+    const m = lines[i].match(SEC_LINE);
+    if (!m) return null;
+    const hasColon = /[:：]/.test(lines[i]);
+    let p = i - 1; while (p >= 0 && !lines[p].trim()) p--;
+    let n = i + 1; while (n < lines.length && !lines[n].trim()) n++;
+    if (n >= lines.length) return null;                     // header tanpa isi
+    const prevOK = p < 0 || /[.)\]"”’'\d:]\s*$/.test(lines[p]) || i - p > 1;
+    const nextOK = /^\s*(?:https?:\/\/|www\.)/i.test(lines[n]) || !/^\s*\p{Ll}/u.test(lines[n]);
+    return (hasColon || (prevOK && nextOK)) ? m[1].replace(/\s+/g, ' ') : null;
+  };
+  const secs = [];
+  let cur = { cat: null, lines: [] };
+  lines.forEach((l, i) => {
+    const h = isHeader(i);
+    if (h) { secs.push(cur); cur = { cat: h, lines: [] }; } else cur.lines.push(l);
+  });
+  secs.push(cur);
+  const real = secs.filter(x => x.cat);
+  if (!real.length) return null;
+  return {
+    cats: real.map(x => x.cat),
+    sections: secs.map(x => ({ cat: x.cat, text: x.lines.join('\n') })).filter(x => x.text.trim()),
+    flat: secs.map(x => x.lines.join('\n')).join('\n')
+  };
+}
+
+/* Entri berawalan URL: spasi/line-break di dalam URL dibuang (", Tahun." tetap di luar URL) */
+function fixUrlEntry(raw) {
+  const m = raw.match(/^(\s*)((?:https?:\/\/|www\.)[\s\S]*?)(?=(?:\s*[,;]\s*|\s+\(?)(?:1[5-9]|20)\d\d[a-z]?\b|\s+\(?(?:diakses|accessed|retrieved|dikunjungi)\b|$)/i);
+  if (!m) return raw;
+  const core = m[2].trim().replace(/\s+/g, (ws, off, str) => {
+    const prev = str[off - 1], next = str[off + ws.length];
+    if (/[-\/_.=&?#:%,]/.test(prev) || (next && /[-\/_.=&?#]/.test(next))) return '';
+    return str.slice(0, off).split('/').pop().indexOf('-') >= 0 ? '-' : '';
+  });
+  return m[1] + core + raw.slice(m[0].length);
+}
+
+function splitWebsite(text) {
+  const all = [], re = /(?:^|\s)((?:https?:\/\/|www\.)\S)/gi;
+  let m;
+  while ((m = re.exec(text))) all.push(m.index + m[0].length - m[1].length);
+  const lineStart = (text.match(/^[ \t]*(?:https?:\/\/|www\.)/gim) || []).length;
+  if (!all.length || lineStart / all.length < 0.6) return null;
+  const entries = [];
+  if (text.slice(0, all[0]).trim()) entries.push({ num: null, raw: text.slice(0, all[0]), g: -1, anchor: null });
+  all.forEach((p, i) => entries.push({ num: null, raw: fixUrlEntry(text.slice(p, i + 1 < all.length ? all[i + 1] : text.length)), g: -1, anchor: null }));
+  return { entries, pools: [], style: null, mode: 'authoryear', notes: [] };
+}
+
+function splitBySections(sec, mode) {
+  const entries = [], notes = [];
+  for (const part of sec.sections) {
+    let r = (part.cat && WEB_CAT.test(part.cat)) ? splitWebsite(part.text) : null;
+    if (!r) {
+      r = splitEntries(part.text, mode === 'numbered' ? 'auto' : mode);
+      if (!r.style && r.entries.length < 2) {              // bagian pendek: 1 penanda pun cukup
+        const a = splitAuthorYear(part.text);
+        if (a && a.entries.length >= 2) r = a;
+      }
+    }
+    if (r.style) return null;                               // ada penomoran sungguhan: pakai jalur biasa
+    r.entries.forEach(e => entries.push(e));
+    r.notes.forEach(n => notes.push(n));
+  }
+  notes.unshift({ warn: false, t: sec.cats.length + ' header kategori dikenali (' + sec.cats.join(', ') + ') — dipakai sebagai pemisah bagian, tidak ikut ke output' });
+  return { entries, pools: [], style: null, mode: 'authoryear', notes };
+}
+
 function stripNoise(t, extra) {
   let removed = 0;
   // judul "Daftar Pustaka" yang menempel di awal teks, mis. "Daftar Pustaka Agung, G. (2000)…"
@@ -398,7 +477,7 @@ function clean(s, o) {
     s = s.replace(/([,;])(?=[A-Za-zÀ-ɏ])/g, '$1 ');
     s = s.replace(/(?<=\p{Ll}{2})\.(?=\p{Lu}\p{Ll}{2})/gu, '. ');
     s = s.replace(/(?<=\b(?:1[5-9]|20)\d\d[a-z]?)\.(?=\p{Lu})/gu, '. ');   // "2009.Algoritma" -> "2009. Algoritma"
-    s = s.replace(/(?<=\p{L}{2})\((?=(?:1[5-9]|20)\d\d)/gu, ' (');            // "Smith(2009)" -> "Smith (2009)"
+    s = s.replace(/(?<=[\p{L}.]{2})\((?=(?:1[5-9]|20)\d\d)/gu, ' (');            // "Smith(2009)" -> "Smith (2009)"
     s = s.replace(/(?<=\b(?:1[5-9]|20)\d\d[a-z]?\))(?=\p{L})/gu, ' ');           // "(2009)Jakarta" -> "(2009) Jakarta"
     s = s.replace(/(?<=\p{L}{3}):(?=\p{L})/gu, ': ');                // "Yogyakarta:BPFE" -> "Yogyakarta: BPFE"
     // penulis yang terulang persis: "Brogan, C. Brogan, C. (2010)" -> "Brogan, C. (2010)"
@@ -673,16 +752,20 @@ const LS_NAME = NAMETOK + "(?:\\s*,?\\s*" + NAMETOK + "){0,8}";
 const LS_YEAR = "(?:1[5-9]|20)\\d\\d[a-z]?";
 const LINE_A = new RegExp("^[ \\t]*" + LS_NAME + "\\s*[,.]?\\s*(?:\\(" + LS_YEAR + "\\)|" + LS_YEAR + "(?![\\d\\p{L}])|\\d{1,2}\\s+\\p{L}{3,9}\\.?\\s+" + LS_YEAR + ")", "u");
 const LINE_B = /^[ \t]*\p{Lu}[\p{L}'’\-]+\s*,\s*\p{Lu}[\p{L}'’\-]*(?:\s+\p{Lu}[\p{L}'’\-]*){0,2}\s*\.\s*\p{Lu}\p{Ll}/u;
+const LINE_C = /^[ \t]*\p{Lu}[\p{L}'’\-]+\s*,\s+\p{Lu}\.?(?=[\s,]|$)/u;
 function lineStarts(T) {
   const out = [];
   const re = /^.+$/gm;
-  let m;
+  let m, prevLine = null;
   while ((m = re.exec(T))) {
     const line = m[0];
     if (!line.trim()) continue;
     const pos = m.index + (line.length - line.replace(/^[ \t]+/, '').length);
     const probe = line.replace(/\u0001+/g, '');
-    if (LINE_A.test(probe) || LINE_B.test(probe)) out.push(pos);
+    if (LINE_A.test(probe) || LINE_B.test(probe)) { out.push(pos); prevLine = line; continue; }
+    // lemah: "Nama, I" / "Nama, Inisial …" tepat setelah baris yang berakhir titik / ) / " / angka
+    if (LINE_C.test(probe) && prevLine !== null && /[.)"”\d]\s*$/.test(prevLine)) out.push(pos);
+    prevLine = line;
   }
   return out;
 }
@@ -816,8 +899,16 @@ function parse(raw, o) {
     }
   }
   t = repairSpacedUrls(t);
+  // typo penanda tahun: "(Tahun2018)", "Tahun2018)", "(Tahun 2018)" -> "(2018)"
+  t = t.replace(/\(?\s*\bTahun\s*((?:1[5-9]|20)\d\d[a-z]?)\s*\)/g, '($1)');
   t = normalizeMarkers(t);
-  const sp = splitEntries(t, o.mode);
+  let sp = null;
+  const sec = (o.mode === 'numbered') ? null : findSections(t);
+  if (sec) {
+    sp = (detectNumbered(sec.flat).style === 'bracket') ? null : splitBySections(sec, o.mode);
+    if (!sp) { t = sec.flat; baseNotes.push({ warn: false, t: 'Header kategori dibuang dari teks (' + sec.cats.join(', ') + ')' }); }
+  }
+  if (!sp) sp = splitEntries(t, o.mode);
   const entries = sp.entries
     .map(e => ({ num: e.num, text: clean(e.raw, o), g: e.g, anchor: e.anchor, manual: false }))
     .filter(e => e.text);
@@ -850,7 +941,7 @@ function flagsFor(text, ay) {
   if (ay && (text.match(/\((?:1[5-9]|20)\d\d[a-z]?\)/g) || []).length > 1) f.push('lebih dari satu (tahun) — mungkin 2 entri tergabung');
   if (text.length > 600) f.push('sangat panjang (mungkin beberapa entri/teks sisipan)');
   if (text.length > 40 && !/\b(?:1[5-9]|20)\d\d[a-z]?\b/.test(text)) f.push('tidak ada tahun');
-  if (ay && text.length > 60 && !/\b(?:1[5-9]|20)\d\d[a-z]?\b/.test(text.slice(0, 60)) && /\b(?:1[5-9]|20)\d\d[a-z]?\W*$/.test(text)) f.push('tahun hanya di akhir — periksa apakah awal entri (penulis) sudah benar');
+  if (ay && !/^(?:https?:\/\/|www\.)/i.test(text) && text.length > 60 && !/\b(?:1[5-9]|20)\d\d[a-z]?\b/.test(text.slice(0, 60)) && /\b(?:1[5-9]|20)\d\d[a-z]?\W*$/.test(text)) f.push('tahun hanya di akhir — periksa apakah awal entri (penulis) sudah benar');
   if (ay && /\b(?:and|the)(?=(?:crude|oil|gold|price|rate|dollar)\b)|[a-z]{2}[A-Z][a-z]{2}/.test(text.replace(/https?:\/\/\S+|www\.\S+/g, ''))) f.push('spasi/kata menempel — periksa ejaan');
   const letters = (text.match(/\p{L}/gu) || []).length, digits = (text.match(/\d/g) || []).length;
   if (text.length > 80 && digits > letters * 0.5) f.push('banyak angka (mirip tabel)');
