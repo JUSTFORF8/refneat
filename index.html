@@ -263,8 +263,11 @@ const NOISE_INLINE = [
   /ISSN\s*:\s*[0-9Xx-]{8,10}[^\n|]*\|\s*(?:Page|Halaman|Hal\.?)\s*\d+/gi
 ];
 const NOISE_LINES = [
+  /^\s*(?:\d{1,4}\s+)?ISSN\s*:?\s*\d{4}-?\d{3}[\dXx]\b.*$/i,
   /^\s*ISSN\s*:.*$/i,
-  /^\s*e-?Proceeding\b.*\b(?:Page|Halaman)\s*\d+\s*$/i,
+  /^\s*e-?Proceeding\b.*$/i,
+  /^\s*(?:Page|Halaman|Hal\.?)\s*\d+\s*\|.*(?:ISSN|Proceeding|Vol\.).*$/i,
+  /^[^\n]*(?:ISSN|e-?Proceeding)[^\n]*\|\s*(?:Page|Halaman|Hal\.?)\s*\d+\s*$/i,
   /^\s*(?:Page|Halaman)\s+\d+\s*$/i,
   /^\s*(?:DAFTAR\s+PUSTAKA|REFERENSI|REFERENCES|BIBLIOGRAPHY)\s*:?\s*$/i
 ];
@@ -283,17 +286,57 @@ function parseExtra(extra) {
   return res;
 }
 
+/* Nomor halaman tunggal ("77", "8") di sela entri. Dibuang hanya bila terisolasi
+   (baris sebelum & sesudahnya bukan angka tunggal), bukan tahun, dan baris sebelumnya
+   tidak menggantung (koma / "Vol." / "pp." dst.) — agar "…etmode,\n2009" tetap utuh. */
+function stripPageNumbers(lines) {
+  const isNum = l => /^\s*\d{1,4}\s*$/.test(l);
+  const sibling = (i, d) => { for (let j = i + d; j >= 0 && j < lines.length; j += d) if (lines[j].trim()) return lines[j]; return null; };
+  let removed = 0;
+  const out = lines.filter((line, i) => {
+    if (!isNum(line)) return true;
+    const n = +line.trim();
+    if (n >= 1500 && n <= 2100) return true;
+    const prev = sibling(i, -1), next = sibling(i, 1);
+    if ((prev !== null && isNum(prev)) || (next !== null && isNum(next))) return true;   // deretan nomor terpisah
+    if (prev !== null && /(?:[,:;(\-–\/]|\b(?:vol|no|pp|hlm|hal|halaman|edisi|ed|ke|p|pg|issue)\.?)\s*$/i.test(prev)) return true;
+    removed++;
+    return false;
+  });
+  return { lines: out, removed };
+}
+
+/* Ragam penomoran → bentuk standar "[n]":  "[1.]" "[ 1 ]" "1]"  dan angka polos berurutan "1 Nama…", "2 Nama…" */
+function normalizeMarkers(t) {
+  t = t.replace(/\[\s*(\d{1,4})\s*[.)]?\s*\]/g, '[$1]');
+  t = t.replace(/^([ \t]*)(\d{1,4})\](?=[ \t]|$)/gm, '$1[$2]');
+  if (/(^|\s)\[\d{1,4}\]/.test(t)) return t;
+  // angka polos: harus berurutan 1,2,3… dan diikuti huruf kapital pada baris yang sama
+  const re = /^([ \t]*)(\d{1,3})([ \t]+)(?=[\p{Lu}"“])/gmu;
+  const hits = [];
+  let m, expect = 1;
+  while ((m = re.exec(t))) {
+    if (+m[2] === expect) { hits.push({ at: m.index, len: m[0].length, ws: m[1], n: expect }); expect++; }
+  }
+  if (hits.length < 2) return t;
+  let out = '', pos = 0;
+  hits.forEach(h => { out += t.slice(pos, h.at) + h.ws + '[' + h.n + '] '; pos = h.at + h.len; });
+  return out + t.slice(pos);
+}
+
 function stripNoise(t, extra) {
   let removed = 0;
   // judul "Daftar Pustaka" yang menempel di awal teks, mis. "Daftar Pustaka Agung, G. (2000)…"
   t = t.replace(/^\s*(?:DAFTAR\s+PUSTAKA|REFERENSI|REFERENCES|BIBLIOGRAPHY)\s*:?[ \t]+(?=\S)/i, () => { removed++; return ''; });
   NOISE_INLINE.forEach(re => { t = t.replace(re, () => { removed++; return ''; }); });
   const pats = NOISE_LINES.concat(parseExtra(extra));
-  const kept = t.split('\n').filter(line => {
+  let kept = t.split('\n').filter(line => {
     if (pats.some(re => re.test(line))) { removed++; return false; }
     return true;
   });
-  return { text: kept.join('\n'), removed };
+  const r2 = stripPageNumbers(kept);
+  removed += r2.removed;
+  return { text: r2.lines.join('\n'), removed };
 }
 
 /* ---------- URL terpotong antar baris ---------- */
@@ -353,7 +396,10 @@ function clean(s, o) {
     s = s.replace(/;(\s*;)+/g, ';');
     s = s.replace(/(?<!\.)\.{2}(?!\.)/g, '.');
     s = s.replace(/([,;])(?=[A-Za-zÀ-ɏ])/g, '$1 ');
-    s = s.replace(/(?<=\p{Ll}{2})\.(?=\p{Lu}\p{Ll}{2})/gu, '. ');   // "Numerik.Graha" -> "Numerik. Graha"
+    s = s.replace(/(?<=\p{Ll}{2})\.(?=\p{Lu}\p{Ll}{2})/gu, '. ');
+    s = s.replace(/(?<=\b(?:1[5-9]|20)\d\d[a-z]?)\.(?=\p{Lu})/gu, '. ');   // "2009.Algoritma" -> "2009. Algoritma"
+    s = s.replace(/(?<=\p{L}{2})\((?=(?:1[5-9]|20)\d\d)/gu, ' (');            // "Smith(2009)" -> "Smith (2009)"
+    s = s.replace(/(?<=\b(?:1[5-9]|20)\d\d[a-z]?\))(?=\p{L})/gu, ' ');           // "(2009)Jakarta" -> "(2009) Jakarta"
     s = s.replace(/(?<=\p{L}{3}):(?=\p{L})/gu, ': ');                // "Yogyakarta:BPFE" -> "Yogyakarta: BPFE"
     // penulis yang terulang persis: "Brogan, C. Brogan, C. (2010)" -> "Brogan, C. (2010)"
     s = s.replace(/(\p{Lu}[\p{L}'’\-]+,\s*(?:\p{Lu}\.\s?)+)\s+\1/gu, '$1');
@@ -770,6 +816,7 @@ function parse(raw, o) {
     }
   }
   t = repairSpacedUrls(t);
+  t = normalizeMarkers(t);
   const sp = splitEntries(t, o.mode);
   const entries = sp.entries
     .map(e => ({ num: e.num, text: clean(e.raw, o), g: e.g, anchor: e.anchor, manual: false }))
