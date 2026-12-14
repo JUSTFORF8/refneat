@@ -260,8 +260,44 @@ const DEFAULTS = { sort: false, punct: true, blank: false, hyphen: true, renumbe
 
 /* ---------- Header/footer PDF & teks sisipan ---------- */
 const NOISE_INLINE = [
-  /ISSN\s*:\s*[0-9Xx-]{8,10}[^\n|]*\|\s*(?:Page|Halaman|Hal\.?)\s*\d+/gi
+  /ISSN\s*:\s*[0-9Xx-]{8,10}[^\n|]*\|\s*(?:Page|Halaman|Hal\.?)\s*\d+/gi,
+  /e-?Proceeding\s+of\s+[^|\n]*\|\s*(?:Page|Halaman|Hal\.?)\s*\d+/gi,
+  // sisa legenda grafik yang menempel di ujung/tengah baris: "Pengujian 1 Pengujian 2 …", "A+ B+ AB+ O+"
+  /(?:\b(?:Pengujian|Percobaan)\s*\d{1,2}[ \t]*){2,}/gi,
+  /(?<![\p{L}\d])(?:(?:AB|A|B|O)[+\-−](?![\p{L}\d])[ \t]*){2,}/gu,
+  /\bPerbandingan\s+Data\s+Pengujian\b[^\n]*?\b(?:cm|mm|m|kg|%)(?=\s|$)/gi
 ];
+
+/* Sisa grafik/diagram: label sumbu & legenda yang berdiri sendiri */
+const CHART_LABEL_TOK = /^(?:[-−]?\d{1,4}(?:[.,]\d+)?%?|[A-Z]{1,3}[+\-−]?|(?:Pengujian|Percobaan|Uji|Sampel|Sample|Data|Test|Trial|Series)\s*\d{1,2}|[-−]?\d+(?:[.,]\d+)?\s*(?:cm|mm|kg|dB|Hz|ms|detik|%))$/;
+const CHART_CAPTION = /^\s*(?:(?:Perbandingan|Grafik|Diagram|Hasil)\s+(?:Data\s+)?(?:Pengujian|Percobaan|Pengukuran)\b.*|(?:Gambar|Grafik|Tabel|Figure|Fig\.|Table|Chart)\s*\d+(?:[.:]\d+)?\s*[.:]?\s*\S{0,60})\s*$/i;
+function isChartLine(l) {
+  const x = l.trim();
+  if (!x) return false;
+  if (CHART_LABEL_TOK.test(x)) return true;
+  const toks = x.split(/\s+/);
+  // deret label dalam satu baris: "A+ B+ AB+ O+", "0 5 10 15 20"
+  return toks.length >= 3 && toks.every(k => CHART_LABEL_TOK.test(k)) && /[\d+\-−]/.test(x);
+}
+/* Deretan >=3 baris label/angka berurutan = sisa grafik (bukan entri referensi); caption grafik ikut dibuang */
+function stripChartNoise(lines) {
+  let removed = 0;
+  const drop = new Array(lines.length).fill(false);
+  let i = 0;
+  while (i < lines.length) {
+    if (!lines[i].trim() || !isChartLine(lines[i])) { i++; continue; }
+    let j = i, cnt = 0, last = i;
+    while (j < lines.length && (!lines[j].trim() || isChartLine(lines[j]))) { if (lines[j].trim()) { cnt++; last = j; } j++; }
+    if (cnt >= 3 || (cnt >= 1 && lines[i].trim().split(/\s+/).length >= 3)) for (let k = i; k <= last; k++) drop[k] = true;
+    i = Math.max(j, i + 1);
+  }
+  const out = lines.filter((l, k) => {
+    if (drop[k]) { if (l.trim()) removed++; return false; }
+    if (CHART_CAPTION.test(l) && !/\b(?:1[5-9]|20)\d\d\b/.test(l)) { removed++; return false; }
+    return true;
+  });
+  return { lines: out, removed };
+}
 const NOISE_LINES = [
   /^\s*(?:\d{1,4}\s+)?ISSN\s*:?\s*\d{4}-?\d{3}[\dXx]\b.*$/i,
   /^\s*ISSN\s*:.*$/i,
@@ -413,7 +449,9 @@ function stripNoise(t, extra) {
     if (pats.some(re => re.test(line))) { removed++; return false; }
     return true;
   });
-  const r2 = stripPageNumbers(kept);
+  const rc = stripChartNoise(kept);
+  removed += rc.removed;
+  const r2 = stripPageNumbers(rc.lines);
   removed += r2.removed;
   return { text: r2.lines.join('\n'), removed };
 }
