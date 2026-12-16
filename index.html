@@ -145,6 +145,9 @@
   .output.spaced .row { margin-bottom: 14px; }
   .row:hover { background: var(--accent-soft); }
   .row.flag { background: var(--warn-bg); border-color: var(--warn-border); }
+  .row.hdr { background: var(--accent-soft); border-color: transparent; margin-top: 8px; }
+  .row.hdr .txt { font-weight: 700; color: var(--accent); letter-spacing: .01em; }
+  .row.hdr .mk { min-width: 3em; }
   .row.splitting { outline: 2px solid var(--accent); background: var(--accent-soft); }
   .mk { flex: none; min-width: 3em; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
   .mk.q { color: var(--warn-text); }
@@ -363,12 +366,14 @@ function normalizeMarkers(t) {
 }
 
 /* ---------- Header kategori (Buku / Jurnal / Website …) & pemecahan per bagian ---------- */
-const SEC_WORDS = '(?:Buku|Jurnal|Web\\s?site|Situs(?:\\s+Web)?|Internet|Sumber\\s+Internet|Laman|Artikel|Skripsi|Tesis|Disertasi|Prosiding|Laporan|Peraturan|Dokumen|Lain-?lain|Books?|Journals?|Websites?)(?:\\s+(?:Online|Referensi))?';
+const SEC_WORDS = '(?:Penelitian(?:\\s+(?:dan|&)\\s+Jurnal)?|Jurnal(?:\\s+(?:dan|&)\\s+Penelitian)?|Sumber|Referensi|Buku|Jurnal|Web\\s?site|Situs(?:\\s+Web)?|Internet|Sumber\\s+Internet|Laman|Artikel|Skripsi|Tesis|Disertasi|Prosiding|Laporan|Peraturan|Dokumen|Lain-?lain|Books?|Journals?|Websites?)(?:\\s+(?:Online|Referensi))?';
 const SEC_LINE = new RegExp('^[ \\t]*(' + SEC_WORDS + ')[ \\t]*[:：]?[ \\t]*$', 'i');
+const SEC_TRAIL = new RegExp('([.)\\]"”’\\d])[ \\t]+(' + SEC_WORDS + ')[ \\t]*[:：][ \\t]*$', 'gim');
 const SEC_GLUED = new RegExp('^([ \\t]*' + SEC_WORDS + ')[ \\t]*[:：][ \\t]+(?=\\S)', 'gim');
 const WEB_CAT = /^(?:web\s?site|situs|internet|sumber\s+internet|laman|website)/i;
 
 function findSections(t) {
+  t = t.replace(SEC_TRAIL, '$1\n$2:');                    // label menempel di ujung baris entri: "… 2017. Website:"
   t = t.replace(SEC_GLUED, '$1:\n');                       // "Buku : Arikunto, S. …" -> header di baris sendiri
   const lines = t.split('\n');
   const isHeader = (i) => {
@@ -377,10 +382,10 @@ function findSections(t) {
     const hasColon = /[:：]/.test(lines[i]);
     let p = i - 1; while (p >= 0 && !lines[p].trim()) p--;
     let n = i + 1; while (n < lines.length && !lines[n].trim()) n++;
-    if (n >= lines.length) return null;                     // header tanpa isi
+    if (n >= lines.length) return hasColon ? lines[i].trim().replace(/\s+/g, ' ') : null;   // label berdiri sendiri di akhir teks
     const prevOK = p < 0 || /[.)\]"”’'\d:]\s*$/.test(lines[p]) || i - p > 1;
     const nextOK = /^\s*(?:https?:\/\/|www\.)/i.test(lines[n]) || !/^\s*\p{Ll}/u.test(lines[n]);
-    return (hasColon || (prevOK && nextOK)) ? m[1].replace(/\s+/g, ' ') : null;
+    return (hasColon || (prevOK && nextOK)) ? lines[i].trim().replace(/\s+/g, ' ') : null;
   };
   const secs = [];
   let cur = { cat: null, lines: [] };
@@ -392,8 +397,8 @@ function findSections(t) {
   const real = secs.filter(x => x.cat);
   if (!real.length) return null;
   return {
-    cats: real.map(x => x.cat),
-    sections: secs.map(x => ({ cat: x.cat, text: x.lines.join('\n') })).filter(x => x.text.trim()),
+    cats: real.map(x => x.cat.replace(/\s*[:：]\s*$/, '')),
+    sections: secs.map(x => ({ cat: x.cat, text: x.lines.join('\n') })).filter(x => x.cat || x.text.trim()),
     flat: secs.map(x => x.lines.join('\n')).join('\n')
   };
 }
@@ -423,9 +428,20 @@ function splitWebsite(text) {
 }
 
 function splitBySections(sec, mode) {
-  const entries = [], notes = [];
+  const entries = [], pools = [], notes = [];
+  let style = null, rmode = null;
   for (const part of sec.sections) {
-    let r = (part.cat && WEB_CAT.test(part.cat)) ? splitWebsite(part.text) : null;
+    if (part.cat) entries.push({ header: true, num: null, raw: part.cat, g: -1, anchor: null });   // label kategori dipertahankan
+    if (!part.text.trim()) continue;
+    let r = (part.cat && WEB_CAT.test(part.cat) && !detectNumbered(part.text).style) ? splitWebsite(part.text) : null;
+    if (!r && part.cat && WEB_CAT.test(part.cat)) {          // Website dengan blok nomor terpisah [1] [2] … lalu URL
+      const nums = [];
+      const body = part.text.replace(/^[ \t]*\[(\d{1,4})\][ \t]*$/gm, (m, n) => { nums.push(+n); return ''; });
+      if (nums.length && !detectNumbered(body).style) {
+        const w = splitWebsite(body);
+        if (w) { w.entries.forEach(e => { e.g = 0; }); w.pools = [nums]; w.style = 'bracket'; w.mode = 'detached'; r = w; }
+      }
+    }
     if (!r) {
       r = splitEntries(part.text, mode === 'numbered' ? 'auto' : mode);
       if (!r.style && r.entries.length < 2) {              // bagian pendek: 1 penanda pun cukup
@@ -433,12 +449,18 @@ function splitBySections(sec, mode) {
         if (a && a.entries.length >= 2) r = a;
       }
     }
-    if (r.style) return null;                               // ada penomoran sungguhan: pakai jalur biasa
-    r.entries.forEach(e => entries.push(e));
+    if (r.style) {
+      if (style && style !== r.style) return null;         // gaya nomor berbeda antar bagian: pakai jalur biasa
+      style = r.style; if (!rmode) rmode = r.mode;
+      if (r.pools.length && !r.entries.some(e => e.g >= 0)) return null;   // nomor ada, isi tidak ada di bagian ini
+    }
+    const base = pools.length;
+    r.pools.forEach(pl => pools.push(pl));
+    r.entries.forEach(e => { if (e.g >= 0) e.g += base; entries.push(e); });
     r.notes.forEach(n => notes.push(n));
   }
-  notes.unshift({ warn: false, t: sec.cats.length + ' header kategori dikenali (' + sec.cats.join(', ') + ') — dipakai sebagai pemisah bagian, tidak ikut ke output' });
-  return { entries, pools: [], style: null, mode: 'authoryear', notes };
+  notes.unshift({ warn: false, t: sec.cats.length + ' label kategori dikenali (' + sec.cats.join(', ') + ') — dipertahankan sebagai pemisah bagian, tidak menyatu ke entri' });
+  return { entries, pools, style, mode: rmode || 'authoryear', notes };
 }
 
 /* Tabel statistik (SPSS: validitas/reliabilitas, dsb.) yang menyusup di tengah entri */
@@ -993,12 +1015,14 @@ function parse(raw, o) {
   let sp = null;
   const sec = (o.mode === 'numbered') ? null : findSections(t);
   if (sec) {
-    sp = (detectNumbered(sec.flat).style === 'bracket') ? null : splitBySections(sec, o.mode);
+    sp = splitBySections(sec, o.mode);
     if (!sp) { t = sec.flat; baseNotes.push({ warn: false, t: 'Header kategori dibuang dari teks (' + sec.cats.join(', ') + ')' }); }
   }
   if (!sp) sp = splitEntries(t, o.mode);
   const entries = sp.entries
-    .map(e => ({ num: e.num, text: clean(e.raw, o), g: e.g, anchor: e.anchor, manual: false }))
+    .map(e => e.header
+      ? { header: true, num: null, text: String(e.raw).trim(), g: -1, anchor: null, manual: false }
+      : ({ num: e.num, text: clean(e.raw, o), g: e.g, anchor: e.anchor, manual: false }))
     .filter(e => e.text);
   return { entries, pools: sp.pools, style: sp.style, mode: sp.mode, notes: baseNotes.concat(sp.notes) };
 }
@@ -1051,9 +1075,10 @@ function analyze(entries, parsed, o) {
     }
   });
 
-  const nums = entries.filter(e => e.num !== null).map(e => e.num);
+  const nums = entries.filter(e => !e.header && e.num !== null).map(e => e.num);
   if (nums.length) {
-    const outOfOrder = nums.some((n, i) => i > 0 && n < nums[i - 1]);
+    let outOfOrder = false, lastN = null;                      // urutan dicek per bagian (antar label boleh melompat)
+    entries.forEach(e => { if (e.header) { lastN = null; return; } if (e.num === null) return; if (lastN !== null && e.num < lastN) outOfOrder = true; lastN = e.num; });
     if (outOfOrder && !o.sort) notes.push({ warn: true, t: 'Urutan nomor tidak berurutan — aktifkan "Urutkan numerik"' });
     const seen = new Set(), dups = new Set();
     nums.forEach(n => { seen.has(n) ? dups.add(n) : seen.add(n); });
@@ -1068,21 +1093,26 @@ function analyze(entries, parsed, o) {
     }
   }
 
-  let rows = entries.map((e, idx) => ({ idx, num: e.num, text: e.text, g: e.g, manual: !!e.manual }));
+  let rows = entries.map((e, idx) => ({ idx, num: e.num, text: e.text, g: e.g, manual: !!e.manual, header: !!e.header }));
   if (o.sort) {
-    rows.sort((a, b) => {
+    const cmp = (a, b) => {
       if (a.num === null && b.num === null) return a.idx - b.idx;
       if (a.num === null) return -1;
       if (b.num === null) return 1;
       return a.num - b.num || a.idx - b.idx;
-    });
+    };
+    const out = []; let seg = [];
+    const flush = () => { seg.sort(cmp); seg.forEach(r => out.push(r)); seg = []; };
+    rows.forEach(r => { if (r.header) { flush(); out.push(r); } else seg.push(r); });   // urut per bagian, label tetap di tempatnya
+    flush();
+    rows = out;
   }
   if (o.renumber && style) {
     let c = 1;
-    rows.forEach(r => { if (r.num !== null || r.manual) r.num = c++; });
+    rows.forEach(r => { if (!r.header && (r.num !== null || r.manual)) r.num = c++; });
   }
   let suspicious = 0;
-  rows.forEach(r => { r.flags = flagsFor(r.text, parsed.mode === 'authoryear'); if (r.flags.length) suspicious++; });
+  rows.forEach(r => { r.flags = r.header ? [] : flagsFor(r.text, parsed.mode === 'authoryear'); if (r.flags.length) suspicious++; });
 
   const text = rows
     .map(r => (r.num !== null && style ? fmtMarker(r.num, style) + ' ' : '') + r.text)
@@ -1095,7 +1125,7 @@ function processText(raw, o) {
   if (!raw || !raw.trim()) return { text: '', count: 0, style: null, mode: 'inline', notes: [], rows: [], suspicious: 0 };
   const p = parse(raw, o);
   const res = analyze(p.entries.map(e => Object.assign({}, e)), p, o);
-  res.count = res.rows.length;
+  res.count = res.rows.filter(r => !r.header).length;
   return res;
 }
 // ==CORE END==
@@ -1319,6 +1349,7 @@ Zukhri Zainudin,2014. Algoritma Genetika.Andi`;
 
   function doSplit(idx, wi) {
     const e = working[idx];
+    if (e.header) return;
     const words = e.text.split(' ');
     if (wi <= 0 || wi >= words.length) return;
     const a = words.slice(0, wi).join(' '), b = words.slice(wi).join(' ');
@@ -1328,6 +1359,7 @@ Zukhri Zainudin,2014. Algoritma Genetika.Andi`;
     renderOut();
   }
   function doMerge(aIdx, bIdx) {
+    if (working[aIdx].header || working[bIdx].header) return;
     working[aIdx].text = (working[aIdx].text + ' ' + working[bIdx].text).trim();
     working.splice(bIdx, 1);
     edited = true; splitIdx = -1;
@@ -1356,6 +1388,20 @@ Zukhri Zainudin,2014. Algoritma Genetika.Andi`;
     btnCopy.disabled = !res.text;
 
     res.rows.forEach((r, di) => {
+      if (r.header) {                                            // label kategori (Buku:, Jurnal:, Website: …)
+        const hrow = el('div', 'row hdr');
+        const hb = el('div', 'body');
+        hb.appendChild(el('div', 'txt', r.text));
+        const ha = el('div', 'acts');
+        const hd = el('button', '', '✕');
+        hd.type = 'button';
+        hd.title = 'Hapus label ini';
+        hd.addEventListener('click', () => doDelete(r.idx));
+        ha.appendChild(hd);
+        hrow.append(hb, ha);
+        output.appendChild(hrow);
+        return;
+      }
       const row = el('div', 'row' + (r.flags.length ? ' flag' : '') + (splitIdx === r.idx ? ' splitting' : ''));
       const mk = el('div', 'mk');
       if (r.num !== null && res.style) mk.textContent = fmtMarker(r.num, res.style);
@@ -1386,7 +1432,7 @@ Zukhri Zainudin,2014. Algoritma Genetika.Andi`;
       const bMerge = el('button', '', '↑');
       bMerge.type = 'button';
       bMerge.title = 'Gabung ke entri sebelumnya';
-      bMerge.disabled = di === 0;
+      bMerge.disabled = di === 0 || !!res.rows[di - 1].header;
       bMerge.addEventListener('click', () => doMerge(res.rows[di - 1].idx, r.idx));
       const bDel = el('button', '', '✕');
       bDel.type = 'button';
@@ -1399,7 +1445,7 @@ Zukhri Zainudin,2014. Algoritma Genetika.Andi`;
     });
 
     const chip = (t, warn) => { status.appendChild(el('span', 'chip' + (warn ? ' warn' : ''), t)); };
-    chip(res.rows.length + ' entri');
+    chip(res.rows.filter(r => !r.header).length + ' entri');
     chip(res.style ? styleLabel[res.style] : (res.mode === 'authoryear' ? 'Tanpa nomor' : 'Tanpa penanda nomor (dipisah per paragraf)'));
     if (modeLabel[res.mode]) chip(modeLabel[res.mode]);
     res.notes.forEach(n => chip(n.t, n.warn));
