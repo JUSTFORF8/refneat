@@ -260,6 +260,8 @@ const DEFAULTS = { sort: false, punct: true, blank: false, hyphen: true, renumbe
 
 /* ---------- Header/footer PDF & teks sisipan ---------- */
 const NOISE_INLINE = [
+  // penanda halaman di ujung baris: "…September 2020.|vi"
+  /[ \t]*\|[ \t]*[ivxlc]{1,6}[ \t]*$/gim,
   /ISSN\s*:\s*[0-9Xx-]{8,10}[^\n|]*\|\s*(?:Page|Halaman|Hal\.?)\s*\d+/gi,
   /e-?Proceeding\s+of\s+[^|\n]*\|\s*(?:Page|Halaman|Hal\.?)\s*\d+/gi,
   // sisa legenda grafik yang menempel di ujung/tengah baris: "Pengujian 1 Pengujian 2 …", "A+ B+ AB+ O+"
@@ -439,6 +441,46 @@ function splitBySections(sec, mode) {
   return { entries, pools: [], style: null, mode: 'authoryear', notes };
 }
 
+/* Tabel statistik (SPSS: validitas/reliabilitas, dsb.) yang menyusup di tengah entri */
+const STAT_KEYWORD = /^\s*(?:Reliability\s+Statistics|Cronbach['’]?s(?:\s+Alpha)?(?:\s+N\s+of\s+Items)?|(?:Cronbach['’]?s\s+)?Alpha\s+N\s+of\s+Items|N\s+of\s+Items|Case\s+Processing\s+Summary|Item-Total\s+Statistics|Descriptive\s+Statistics|Model\s+Summary|Unstandardi[sz]ed\s+Coefficients|Std\.\s*Error|R\s+Square|Adjusted\s+R\s+Square|Pearson\s+Correlation|Sig\.\s*\(2-tailed\)|Corrected\s+Item-Total\s+Correlation)\s*$/i;
+const STAT_NUM = /^[-+]?(?:\d+[.,]\d+|[.,]\d+|\d+)$/;
+const STAT_CODE = /^(?:[A-Z]{1,3}\d{1,3}|VALID|INVALID|TIDAK|RELIABEL|RELIABLE|SIGNIFIKAN|Valid|Tidak)$/;
+function isStatRow(l) {
+  const x = l.trim();
+  if (!x || x.length > 70) return false;
+  const tk = x.split(/\s+/);
+  if (tk.length < 2) return false;
+  if (!tk.every(k => STAT_NUM.test(k) || STAT_CODE.test(k))) return false;
+  return tk.some(k => /[.,]\d/.test(k) && STAT_NUM.test(k));
+}
+function isHeaderFragment(l) {
+  const x = l.trim();
+  if (!x || x.length > 24 || /[.;:]$/.test(x)) return false;
+  if (x.split(/\s+/).length > 3) return false;
+  if (/^\p{Lu}[\p{L}'’\-]+\s*,\s/u.test(x) || LINE_A.test(x) || LINE_B.test(x)) return false;   // awal entri sungguhan
+  return true;
+}
+function stripTableNoise(lines) {
+  const anchor = lines.map(l => isStatRow(l) || STAT_KEYWORD.test(l));
+  const drop = new Array(lines.length).fill(false);
+  let i = 0;
+  while (i < lines.length) {
+    if (!anchor[i]) { i++; continue; }
+    let j = i, last = i, cnt = 0, rows = 0;
+    while (j < lines.length && (!lines[j].trim() || anchor[j])) { if (lines[j].trim()) { cnt++; last = j; if (isStatRow(lines[j])) rows++; } j++; }
+    if (cnt >= 2 && rows >= 1) {
+      for (let k = i; k <= last; k++) drop[k] = true;
+      // judul kolom di atas tabel: potongan pendek berturut-turut
+      let k = i - 1, steps = 0;
+      while (k >= 0 && steps < 20 && (!lines[k].trim() || isHeaderFragment(lines[k]))) { if (lines[k].trim()) drop[k] = true; k--; steps++; }
+    }
+    i = Math.max(j, i + 1);
+  }
+  let removed = 0;
+  const out = lines.filter((l, k) => { if (drop[k]) { if (l.trim()) removed++; return false; } return true; });
+  return { lines: out, removed };
+}
+
 function stripNoise(t, extra) {
   let removed = 0;
   // judul "Daftar Pustaka" yang menempel di awal teks, mis. "Daftar Pustaka Agung, G. (2000)…"
@@ -449,7 +491,9 @@ function stripNoise(t, extra) {
     if (pats.some(re => re.test(line))) { removed++; return false; }
     return true;
   });
-  const rc = stripChartNoise(kept);
+  const rt = stripTableNoise(kept);
+  removed += rt.removed;
+  const rc = stripChartNoise(rt.lines);
   removed += rc.removed;
   const r2 = stripPageNumbers(rc.lines);
   removed += r2.removed;
@@ -790,6 +834,9 @@ const LS_NAME = NAMETOK + "(?:\\s*,?\\s*" + NAMETOK + "){0,8}";
 const LS_YEAR = "(?:1[5-9]|20)\\d\\d[a-z]?";
 const LINE_A = new RegExp("^[ \\t]*" + LS_NAME + "\\s*[,.]?\\s*(?:\\(" + LS_YEAR + "\\)|" + LS_YEAR + "(?![\\d\\p{L}])|\\d{1,2}\\s+\\p{L}{3,9}\\.?\\s+" + LS_YEAR + ")", "u");
 const LINE_B = /^[ \t]*\p{Lu}[\p{L}'’\-]+\s*,\s*\p{Lu}[\p{L}'’\-]*(?:\s+\p{Lu}[\p{L}'’\-]*){0,2}\s*\.\s*\p{Lu}\p{Ll}/u;
+const MONTHS = '(?:Januari|Februari|Maret|April|Mei|Juni|Juli|Agustus|Agu|Agt|September|Sept?|Oktober|Okt|November|Nov|Desember|Des|January|February|March|May|June|July|August|October|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Oct|Dec)';
+const MONTH_YEAR = new RegExp('\\b' + MONTHS + '\\.?\\s*,?\\s*\\(?(?:1[5-9]|20)\\d\\d', 'i');
+const DAY_MONTH = new RegExp('\\d{1,2}\\s+' + MONTHS, 'i');
 const LINE_C = /^[ \t]*\p{Lu}[\p{L}'’\-]+\s*,\s+\p{Lu}\.?(?=[\s,]|$)/u;
 function lineStarts(T) {
   const out = [];
@@ -800,7 +847,10 @@ function lineStarts(T) {
     if (!line.trim()) continue;
     const pos = m.index + (line.length - line.replace(/^[ \t]+/, '').length);
     const probe = line.replace(/\u0001+/g, '');
-    if (LINE_A.test(probe) || LINE_B.test(probe)) { out.push(pos); prevLine = line; continue; }
+    const ma = LINE_A.exec(probe);
+    // "…, September 2020." = tanggal terbit (bulan + tahun), bukan penulis + tahun
+    const monthYear = ma && MONTH_YEAR.test(ma[0]) && !DAY_MONTH.test(ma[0]);
+    if ((ma && !monthYear) || LINE_B.test(probe)) { out.push(pos); prevLine = line; continue; }
     // lemah: "Nama, I" / "Nama, Inisial …" tepat setelah baris yang berakhir titik / ) / " / angka
     if (LINE_C.test(probe) && prevLine !== null && /[.)"”\d]\s*$/.test(prevLine)) out.push(pos);
     prevLine = line;
