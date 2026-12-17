@@ -264,7 +264,7 @@ const DEFAULTS = { sort: false, punct: true, blank: false, hyphen: true, renumbe
 /* ---------- Header/footer PDF & teks sisipan ---------- */
 const NOISE_INLINE = [
   // penanda halaman di ujung baris: "…September 2020.|vi"
-  /[ \t]*\|[ \t]*[ivxlc]{1,6}[ \t]*$/gim,
+  /[ \t]*\|[ \t]*(?:[ivxlc]{1,6}|\d{1,3})[ \t]*$/gim,
   /ISSN\s*:\s*[0-9Xx-]{8,10}[^\n|]*\|\s*(?:Page|Halaman|Hal\.?)\s*\d+/gi,
   /e-?Proceeding\s+of\s+[^|\n]*\|\s*(?:Page|Halaman|Hal\.?)\s*\d+/gi,
   // sisa legenda grafik yang menempel di ujung/tengah baris: "Pengujian 1 Pengujian 2 …", "A+ B+ AB+ O+"
@@ -383,7 +383,9 @@ function findSections(t) {
     let p = i - 1; while (p >= 0 && !lines[p].trim()) p--;
     let n = i + 1; while (n < lines.length && !lines[n].trim()) n++;
     if (n >= lines.length) return hasColon ? lines[i].trim().replace(/\s+/g, ' ') : null;   // label berdiri sendiri di akhir teks
-    const prevOK = p < 0 || /[.)\]"”’'\d:]\s*$/.test(lines[p]) || i - p > 1;
+    const nx = lines[n] || '';
+    const nextStarts = /^\s*\[\d{1,4}\]/.test(nx) || (quoteStarts(nx)[0] && quoteStarts(nx)[0].pos <= 3) || LINE_A.test(nx) || LINE_B.test(nx) || LINE_C.test(nx) || /^\s*(?:https?:\/\/|www\.)/i.test(nx);
+    const prevOK = p < 0 || /[.)\]"”’'\d:]\s*$/.test(lines[p]) || i - p > 1 || /(?:https?:\/\/|www\.)\S*$/i.test(lines[p]) || nextStarts;
     const nextOK = /^\s*(?:https?:\/\/|www\.)/i.test(lines[n]) || !/^\s*\p{Ll}/u.test(lines[n]);
     return (hasColon || (prevOK && nextOK)) ? lines[i].trim().replace(/\s+/g, ' ') : null;
   };
@@ -880,6 +882,23 @@ function lineStarts(T) {
   return out;
 }
 
+/* Pola IEEE/ringkas tanpa nomor:  Penulis A, Penulis B, “Judul,” (Jurnal/Institusi … Tahun).
+   Awal entri = deret nama (huruf kapital/inisial) yang langsung diikuti tanda kutip pembuka,
+   dan didahului batas akhir entri sebelumnya ( . ) ] ” " angka atau baris baru ). */
+const QS_TOK = "(?:\\p{Lu}[\\p{L}.'’\\-]*|&|and|dan|et|al\\.?|van|de|der|bin)";
+const QS_RE = new RegExp("(^[ \\t]*|[.)\\]”\"’\\d][ \\t]+|\\n[ \\t]*)(" + QS_TOK + "(?:(?:[ \\t]*,[ \\t]*|[ \\t]+)" + QS_TOK + "){1,14})[ \\t]*,?[ \\t]+[“\"](?=[\\p{L}\\d(\\[])", "gu");
+function quoteStarts(T) {
+  const out = [];
+  QS_RE.lastIndex = 0;
+  let m;
+  while ((m = QS_RE.exec(T))) {
+    const pos = m.index + m[1].length;
+    out.push({ pos, end: pos + m[2].length });
+    QS_RE.lastIndex = Math.max(QS_RE.lastIndex, m.index + m[0].length);
+  }
+  return out;
+}
+
 function splitAuthorYear(t) {
   const T = t.replace(URL_RE, u => '\u0001'.repeat(u.length));  // URL dimask: tidak pernah dipecah/dibaca sebagai tahun
   // Semua penanda tahun: "(2004)" dan "…, 1994." / "J. 2004." — diurutkan menurut posisi
@@ -903,6 +922,10 @@ function splitAuthorYear(t) {
   const ls = lineStarts(T);
   // awal baris yang valid; abaikan yang menempel (<=3 karakter) pada awal yang sudah ada
   ls.forEach(p => { if (![...all].some(q => Math.abs(q - p) <= 3)) all.add(p); });
+  const qs = quoteStarts(T);
+  // "Penulis, “Judul,” (… Tahun)." : awal entri = nama penulis sebelum kutip pembuka; awal lain di dalam daftar nama dibuang
+  qs.forEach(q => { [...all].forEach(x => { if (x > q.pos && x < q.end) all.delete(x); }); });
+  qs.forEach(q => { if (![...all].some(x => Math.abs(x - q.pos) <= 3)) all.add(q.pos); });
   // awal baris yang sah menang atas awal "di tengah nama" pada baris yang sama (mis. "G. Zill. Dennis (2009)")
   [...all].forEach(q => { if (ls.some(p => p < q && q - p <= 40 && T.indexOf('\n', p) >= q || (p < q && q - p <= 40 && T.indexOf('\n', p) < 0))) all.delete(q); });
   paragraphStarts(T, [...all]).forEach(p => all.add(p));
@@ -968,7 +991,34 @@ function splitNumbered(t, nb) {
 
 /* mode: 'auto'     = bernomor ([n], (n), n.) bila ada, jika tidak Author–Year (YYYY), jika tidak per paragraf
          'numbered' = hanya bernomor;  'ay' = paksa Author–Year */
+/* Entri bernomor terakhir yang "menelan" entri tanpa nomor di bawahnya (pola Penulis, “Judul,” …): dipecah kembali */
 function splitEntries(t, mode) {
+  const r = splitEntriesBase(t, mode);
+  if (!r.style || !r.entries) return r;
+  const out = [];
+  let extra = 0;
+  r.entries.forEach(e => {
+    const raw = String(e.raw || '');
+    const mk = raw.replace(/\u0001/g, ' ');   // panjang sama? (URL bertopeng tidak dipakai di sini)
+    const qs = (raw.length === mk.length) ? quoteStarts(raw) : [];
+    if (qs.length >= 2 && qs[0].pos <= 3) {
+      const cuts = qs.slice(1).map(q => q.pos);
+      let prev = 0;
+      cuts.concat([raw.length]).forEach((c, i) => {
+        const part = raw.slice(prev, c);
+        if (i === 0) out.push(Object.assign({}, e, { raw: part }));
+        else { out.push({ num: null, raw: part, g: -1, anchor: null }); extra++; }
+        prev = c;
+      });
+    } else out.push(e);
+  });
+  if (extra) {
+    r.entries = out;
+    r.notes = (r.notes || []).concat([{ warn: false, t: extra + ' entri tanpa nomor di bawah entri bernomor dipisahkan (pola Penulis, “Judul,” …)' }]);
+  }
+  return r;
+}
+function splitEntriesBase(t, mode) {
   mode = mode || 'auto';
   const nb = detectNumbered(t);
   const numbered = () => nb.style ? splitNumbered(t, nb) : paragraphResult(t);
@@ -1053,7 +1103,7 @@ function flagsFor(text, ay) {
   if (ay && (text.match(/\((?:1[5-9]|20)\d\d[a-z]?\)/g) || []).length > 1) f.push('lebih dari satu (tahun) — mungkin 2 entri tergabung');
   if (text.length > 600) f.push('sangat panjang (mungkin beberapa entri/teks sisipan)');
   if (text.length > 40 && !/\b(?:1[5-9]|20)\d\d[a-z]?\b/.test(text)) f.push('tidak ada tahun');
-  if (ay && !/^(?:https?:\/\/|www\.)/i.test(text) && text.length > 60 && !/\b(?:1[5-9]|20)\d\d[a-z]?\b/.test(text.slice(0, 60)) && /\b(?:1[5-9]|20)\d\d[a-z]?\W*$/.test(text)) f.push('tahun hanya di akhir — periksa apakah awal entri (penulis) sudah benar');
+  if (ay && !/^(?:https?:\/\/|www\.)/i.test(text) && !/^[^“"]{3,160}[“"]/.test(text) && text.length > 60 && !/\b(?:1[5-9]|20)\d\d[a-z]?\b/.test(text.slice(0, 60)) && /\b(?:1[5-9]|20)\d\d[a-z]?\W*$/.test(text)) f.push('tahun hanya di akhir — periksa apakah awal entri (penulis) sudah benar');
   if (ay && /\b(?:and|the)(?=(?:crude|oil|gold|price|rate|dollar)\b)|[a-z]{2}[A-Z][a-z]{2}/.test(text.replace(/https?:\/\/\S+|www\.\S+/g, ''))) f.push('spasi/kata menempel — periksa ejaan');
   const letters = (text.match(/\p{L}/gu) || []).length, digits = (text.match(/\d/g) || []).length;
   if (text.length > 80 && digits > letters * 0.5) f.push('banyak angka (mirip tabel)');
